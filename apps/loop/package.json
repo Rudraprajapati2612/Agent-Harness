@@ -8,13 +8,15 @@
     "dev": "bun run --watch src/index.ts"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
   },
   "peerDependencies": {
     "typescript": "^7"
   },
   "dependencies": {
     "@google/genai": "^3.10.0",
+    "@types/node": "^26.6.12",
     "dotenv": "^18.0.10"
   }
 }
