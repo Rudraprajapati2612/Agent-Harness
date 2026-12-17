@@ -28,6 +28,15 @@ for (let turn = 1; turn <=20 && !finished ; turn++){
 
     await Bun.write(`logs/turn-${turn}.json`,JSON.stringify(req,null,2));
 
+//     for (const [key, value] of Object.entries(req)) {
+//     try {
+//         JSON.stringify(value);
+//         console.log(`${key}: OK`);
+//     } catch (error) {
+//         console.log(`${key}: FAILED`, error);
+//     }
+// }
+
     const res = await client.interactions.create(req);
 
     const steps = res.steps ?? [];

@@ -15,7 +15,7 @@ export const tools : Interactions.Tool[] = [
                     description : "Relative Path, '.' for the root"
                 }
             },
-            required : [path]
+            required : ["path"]
         },
     },
     {
@@ -30,7 +30,7 @@ export const tools : Interactions.Tool[] = [
                     description : "Read file path"
                 }
             },
-            required : [path]
+            required : ["path"]
         }
     }
 ]
@@ -65,7 +65,7 @@ export async function runTool(root:string, name: string, input: unknown):Promise
     }
 
     const sp = await safePath(root,p);
-    if (name === "list_file"){
+    if (name === "list_files"){
         const entries = await readdir(sp.toString(), { withFileTypes: true });
    
         return entries
