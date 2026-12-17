@@ -1,0 +1,3 @@
+- Rust project. Tests run with `cargo test`.
+- Keep public APIs unchanged.
+- Answer briefly and name the files you read.
