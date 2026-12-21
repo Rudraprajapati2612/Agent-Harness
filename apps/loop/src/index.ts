@@ -4,7 +4,7 @@ const ai = new GoogleGenAI({});
 
 const interaction = await  ai.models.generateContent({
     model : 'gemini-3.8-flash',
-    contents : 'Say i will get into yc in Feburary 2027'
+    contents : 'What is weather in Surat'
 });
 
 console.log(interaction.text);
