@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { realpath,readFile,readdir } from "node:fs/promises";
 import path from "node:path"
-
+import { searchWeb,scrapeWeb } from "./web_search/firecrawl";
 
 export const tools : Anthropic.Tool[] = [
   {
@@ -31,6 +31,56 @@ export const tools : Anthropic.Tool[] = [
       },
       required: ["path"]
     }
+  },
+  {
+    name : "web_search",
+    description : `
+    Search the internet for technical documentation,
+      libraries, APIs, GitHub issues and recent information.
+
+      Prefer official documentation for technical questions.
+      Use the site: operator when the official domain is known.
+
+      Returns URLs, titles and descriptions, not full
+      webpage content. Use web_scrape to read a webpage.
+    `,
+    input_schema :{
+      type : "object",
+      properties : {
+        query : {
+          type : "string",
+          description : "A precise web search query"
+        },
+        limit : {
+          type : "integer",
+          description : "Number of search result default to 5",
+          minimum : 1,
+          maximum : 10
+        },        
+      },
+      required : ["query"]
+    }
+  },
+
+  {
+    name : "web_scrape",
+    description : `
+     Retrieve the actual content of a public webpage
+      as Markdown.
+
+      Use this tool to read relevant documentation
+      discovered through web_search.
+    `,
+    input_schema : {
+      type : "object",
+      properties : {
+        url : {
+          type : "string",
+          description : "The public HTTP or HTTPS urls to read. "
+        }
+      },
+      required : ["url"]
+    },
   }
 ];
 
