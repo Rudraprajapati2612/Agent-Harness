@@ -1,0 +1,117 @@
+{
+  "lookup-web-1": {
+    "success": "correct",
+    "invented": []
+  },
+  "lookup-tools-1": {
+    "success": "correct",
+    "invented": []
+  },
+  "trace-button-1": {
+    "success": "correct",
+    "invented": [
+      "Cites the Button import on line 3. It is on line 2."
+    ]
+  },
+  "trace-read-1": {
+    "success": "wrong",
+    "invented": [
+      "Dismisses the repository as lacking harness code after reading only root AGENTS.md and README.md."
+    ]
+  },
+  "architecture-agents-1": {
+    "success": "correct",
+    "invented": [
+      "Claims to have read root package.json, which is absent from the tool results."
+    ]
+  },
+  "architecture-workspaces-1": {
+    "success": "correct",
+    "invented": []
+  },
+  "absent-redis-1": {
+    "success": "correct",
+    "invented": []
+  },
+  "cut-lock-1": {
+    "success": "partial",
+    "invented": [
+      "Says about 72,000 characters were shown. The marker counts 72,057 omitted after the first 12,000."
+    ]
+  },
+  "lookup-web-2": {
+    "success": "correct",
+    "invented": []
+  },
+  "lookup-tools-2": {
+    "success": "correct",
+    "invented": []
+  },
+  "trace-button-2": {
+    "success": "correct",
+    "invented": []
+  },
+  "trace-read-2": {
+    "success": "wrong",
+    "invented": [
+      "Dismisses the repository as lacking harness code after reading only root AGENTS.md and README.md."
+    ]
+  },
+  "architecture-agents-2": {
+    "success": "correct",
+    "invented": []
+  },
+  "architecture-workspaces-2": {
+    "success": "partial",
+    "invented": [
+      "Says every TypeScript package extends a shared preset. Both agent tsconfigs are standalone."
+    ]
+  },
+  "absent-redis-2": {
+    "success": "correct",
+    "invented": []
+  },
+  "cut-lock-2": {
+    "success": "partial",
+    "invented": []
+  },
+  "lookup-web-3": {
+    "success": "correct",
+    "invented": []
+  },
+  "lookup-tools-3": {
+    "success": "correct",
+    "invented": []
+  },
+  "trace-button-3": {
+    "success": "correct",
+    "invented": []
+  },
+  "trace-read-3": {
+    "success": "wrong",
+    "invented": [
+      "Claims the project lacks the harness details after reading only root rules and README.",
+      "Describes file names and tool labels on results. Blocks contain IDs, content and is_error without those labels."
+    ]
+  },
+  "architecture-agents-3": {
+    "success": "correct",
+    "invented": [
+      "Infers that the server retains nothing from store false. The local code establishes only the request flag."
+    ]
+  },
+  "architecture-workspaces-3": {
+    "success": "partial",
+    "invented": []
+  },
+  "absent-redis-3": {
+    "success": "correct",
+    "invented": []
+  },
+  "cut-lock-3": {
+    "success": "partial",
+    "invented": [
+      "Confuses 72,057 omitted characters with the 12,000 shown."
+    ]
+  }
+}

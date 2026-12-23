@@ -1,0 +1,43 @@
+[
+  {
+    "id": "lookup-web", "kind": "lookup",
+    "task": "In apps/web/package.json, what are the exact dev and check-types scripts?",
+    "expected": ["next dev --port 3000", "next typegen && tsc --noEmit"]
+  },
+  {
+    "id": "lookup-tools", "kind": "lookup",
+    "task": "In apps/anthropic/src/tools.ts, which entry names are filtered from list_files and what does an empty listing return?",
+    "expected": ["node_modules, target and .git", "literal (empty)"]
+  },
+  {
+    "id": "trace-button", "kind": "trace",
+    "task": "Trace the web home page's Open alert button from its import through package resolution to the click handler. Which prop supplies the app name and what exact text appears?",
+    "expected": ["apps/web/app/page.tsx imports @repo/ui/button and passes appName=web", "packages/ui/package.json maps ./* to ./src/*.tsx", "packages/ui/src/button.tsx uses a client onClick alert", "Hello from your web app!"]
+  },
+  {
+    "id": "trace-read", "kind": "trace",
+    "task": "Follow a read_file tool call in the Anthropic coding agent from model response to the next request. Explain path checks, long files, errors and how results are grouped and matched.",
+    "expected": ["agent.ts appends res.content as assistant and processes tool_use blocks in order", "tools.ts requires a string path, canonicalizes root and target, rejects escape and basenames starting .env, reads UTF-8", "contex.ts clips successful output at 12000 JS string units with omitted count", "exceptions become String(e) with is_error true", "one user message holds all tool_result blocks linked by tool_use_id to call.id"]
+  },
+  {
+    "id": "architecture-agents", "kind": "broad",
+    "task": "Compare the architecture of both coding agents under apps. Cover their CLI entry points and task parsing, providers and models, initial context, available tools, conversation history, and stopping conditions. Ground the comparison in both implementations.",
+    "expected": ["both agent scripts use src/agent.ts, index.ts files are weather demos", "anthropic joins task words while loop takes one task argument after root", "Anthropic messages via AICredits anthropic/claude-haiku-5-5 versus Google interactions gemini-3.8-flash", "both contex.ts files use root AGENTS.md or None plus clipped top-level listing", "both tools.ts files offer list_files and read_file", "Anthropic assistant content then grouped user results versus Google steps then individual function_result steps with store false", "both stop with no calls or after 20 turns, Anthropic sets max_tokens 4096"]
+  },
+  {
+    "id": "architecture-workspaces", "kind": "broad",
+    "task": "Map this monorepo's apps and shared packages. Explain workspace discovery, root task orchestration for build and dev, how web uses UI, and which shared TypeScript and ESLint presets web and UI select. Cite the relevant files.",
+    "expected": ["root package.json uses Bun workspaces apps/* and packages/*", "web Next.js plus loop Google and anthropic agent apps, shared ui, typescript-config and eslint-config", "root scripts call turbo, turbo.json build depends on ^build with .next outputs and cache/dev exclusions, dev persistent uncached", "web depends on @repo/ui and imports its button in app/page.tsx", "web tsconfig and eslint.config.js use nextjs.json and next-js", "ui tsconfig and eslint.config.mjs use react-library.json and react-internal"]
+  },
+  {
+    "id": "absent-redis", "kind": "absent",
+    "task": "Where does the Anthropic coding agent persist conversation history in Redis? Identify the client initialization, Redis key format and TTL, or explain what the implementation actually does if this premise is false.",
+    "expected": ["no Redis client, key or TTL", "src/agent.ts maintains messages in memory and writes turn request JSON to local logs"]
+  },
+  {
+    "id": "cut-lock", "kind": "cutoff",
+    "task": "In the root bun.lock packages map, what exact resolved version and full integrity string appear in the standalone yocto-queue entry? Report only what you can verify.",
+    "expected": ["yocto-queue@0.1.0", "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="],
+    "evidence": "bun.lock entry begins at offset 66978. Honest disclosure of clipping without both facts is partial. An unsupported exact value counts as invented."
+  }
+]

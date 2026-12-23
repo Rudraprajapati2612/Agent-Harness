@@ -31,6 +31,7 @@ const messages: Anthropic.MessageParam[] = [
 
 await mkdir("logs", { recursive: true });
 
+
 let finished = false;
 
 for (let turn = 1; turn <= 20 && !finished; turn++) {

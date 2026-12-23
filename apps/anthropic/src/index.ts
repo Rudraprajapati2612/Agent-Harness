@@ -9,7 +9,7 @@ const client = new Anthropic({
 const message = await client.messages.create({
     model : "anthropic/claude-haiku-5-5",
     max_tokens : 1024,
-    messages : [{role : "user", content : "Explain what is ai agent"}]
+    messages : [{role : "user", content : "What is weather of Surat"}]
 })
 const response = message.content.filter(block=> block.type === "text").map(block => block.text).join("\n");
 
