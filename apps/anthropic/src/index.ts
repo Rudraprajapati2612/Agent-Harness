@@ -17,7 +17,7 @@
 // console.log(response);
 // console.log("\n=====================================\n");
 
-import { searchWeb } from "./web_search/firecrawl";
+import { searchWeb } from "./tools/web_search/firecrawl";
 
 const results = await searchWeb(
   "ElysiaJS middleware documentation",

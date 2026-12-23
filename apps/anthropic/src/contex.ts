@@ -1,6 +1,6 @@
 import {readFile} from "node:fs/promises";
 import path from "node:path";
-import { runTool } from "./tools";
+import { runTool } from "./tools/tools";
 const MAX_CHARS = 12000
 
 export function clip (input: string) : string{
