@@ -1,7 +1,60 @@
 import { registery } from "..";
+import { asResult, type ToolContext, type ToolResult } from "./types";
+import type { ToolRegistry } from "./registry";
 
-export async function runTool(root: string, name : string, input : unknown) : Promise<string>{
-    const tool = registery.get(name);
-    
-    return tool.execute(input, {root}); 
+export async function runToolResult(
+  context: ToolContext,
+  name: string,
+  input: unknown,
+  registry: ToolRegistry = registery,
+): Promise<ToolResult> {
+  const tool = registry.get(name);
+  return tool.executeResult
+    ? tool.executeResult(input, context)
+    : asResult(await tool.execute(input, context));
+}
+
+export async function runTool(
+  root: string,
+  name: string,
+  input: unknown,
+): Promise<string> {
+  return registery.get(name).execute(input, { root });
+}
+
+export interface ToolExecution extends ToolResult {
+  id: string;
+  name: string;
+  durationMs: number;
+  isError: boolean;
+}
+
+// The runner owns execution. Even failed calls must get a matching tool_result.
+export async function executeCall(
+  context: ToolContext,
+  call: { id: string; name: string; input: unknown },
+  registry: ToolRegistry = registery,
+): Promise<ToolExecution> {
+  const { id, name, input } = call;
+  const start = performance.now();
+  let result: ToolResult;
+  let isError = false;
+  try {
+    result = await runToolResult(context, name, input, registry);
+  } catch (error) {
+    isError = true;
+    // Do not return third-party HTTP response bodies or filesystem details.
+    result = asResult(
+      error instanceof Error && error.name === "ZodError"
+        ? "Invalid arguments. Check the tool input schema."
+        : "Tool failed. Check the tool name, access and input.",
+    );
+  }
+  return {
+    id,
+    name,
+    ...result,
+    isError,
+    durationMs: performance.now() - start,
+  };
 }

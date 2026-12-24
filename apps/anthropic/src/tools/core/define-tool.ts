@@ -1,42 +1,40 @@
-import {z} from "zod";
+import { z } from "zod";
+import type Anthropic from "@anthropic-ai/sdk";
+import {
+  asResult,
+  type AgentTool,
+  type ToolContext,
+  type ToolResult,
+} from "./types";
 
-import Anthropic from "@anthropic-ai/sdk";
-
-import type { AgentTool,ToolContext } from "./types";
-
-//  it show what developer must provide when creating new tool 
 interface ToolConfig<T extends z.ZodObject> {
-    name : string;
-    description : string;
-    schema : T;
-
-    execute:(
-        input : z.output<T>,
-        contex : ToolContext
-    ) => Promise<string>;
+  name: string;
+  description: string;
+  schema: T;
+  execute(
+    input: z.output<T>,
+    context: ToolContext,
+  ): Promise<string | ToolResult>;
 }
 
-export function defineTool<T extends z.ZodObject>(
-    config : ToolConfig<T>
-): AgentTool{
-    const definition : Anthropic.Tool = {
-        name : config.name,
-        description : config.description,
+export function defineTool<T extends z.ZodObject>(config: ToolConfig<T>) {
+  const definition: Anthropic.Tool = {
+    name: config.name,
+    description: config.description,
+    input_schema: z.toJSONSchema(config.schema, {
+      io: "input",
+    }) as Anthropic.Tool["input_schema"],
+  };
 
-        input_schema : z.toJSONSchema(config.schema,{
-            io : "input"
-        }) as Anthropic.Tool["input_schema"]
-    };
-    
-    return {
-        definition,
+  async function executeResult(input: unknown, context: ToolContext) {
+    return asResult(await config.execute(config.schema.parse(input), context));
+  }
 
-        async execute(input, context) {
-            const validateInput = config.schema.parse(input);
-            return config.execute(
-                validateInput,
-                context
-            )
-        },
-    }
+  return {
+    definition,
+    executeResult,
+    async execute(input, context) {
+      return (await executeResult(input, context)).content;
+    },
+  } satisfies AgentTool;
 }
