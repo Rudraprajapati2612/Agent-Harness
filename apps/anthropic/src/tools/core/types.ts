@@ -5,7 +5,7 @@ export interface ToolContext{
 }
 
 export interface AgentTool{
-    defination : Anthropic.Tool;
+    definition : Anthropic.Tool;
 
     execute(
         input : unknown,

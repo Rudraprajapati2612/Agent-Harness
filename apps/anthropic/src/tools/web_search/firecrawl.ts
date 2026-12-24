@@ -1,3 +1,4 @@
+import z from "zod";
 const BASE_URL= "https://api.firecrawl.dev/v2";
 
 interface FirecrawlResponse<T>{

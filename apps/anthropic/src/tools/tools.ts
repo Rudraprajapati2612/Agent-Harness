@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { realpath,readFile,readdir } from "node:fs/promises";
 import path from "node:path"
 import { searchWeb,scrapeWeb } from "./web_search/firecrawl";
-
+// import { safePath } from "./filesystem/safe_path";
 export const tools : Anthropic.Tool[] = [
   {
     name: "list_files",
@@ -84,46 +84,26 @@ export const tools : Anthropic.Tool[] = [
   }
 ];
 
-async function safePath(root:string, p:string):Promise<string>{
-    // it's a root folder of project i gave permission to an agent
-    //  like user/rudra/projects/Engram
-    const base = await realpath(root);
-    // currently where agent is searching in which directory
-    const full = await realpath(path.resolve(base,p));
-    // this means currently which file currenlty agent is reading or searching
-    const rel =  path.relative(base,full);
-
-    if(rel === ".." || rel.startsWith(".." +path.sep) || path.isAbsolute(rel)){
-        throw new Error("Invalid Path or Outside a Project");
-    }
-
-     if (path.basename(full).startsWith(".env")){
-      throw new Error("Secret files are blocked");
-     }
 
 
-     return full
+// export async function runTool(root:string, name: string, input: unknown):Promise<string>{
+//     const p = (input as {path ?: unknown}).path; 
 
-}
+//     if (typeof p != "string"){
+//         throw new Error("Path must be string")
+//     }
 
-export async function runTool(root:string, name: string, input: unknown):Promise<string>{
-    const p = (input as {path ?: unknown}).path; 
-
-    if (typeof p != "string"){
-        throw new Error("Path must be string")
-    }
-
-    const sp = await safePath(root,p);
-    if (name === "list_files"){
-        const entries = await readdir(sp.toString(), { withFileTypes: true });
+//     const sp = await safePath(root,p);
+//     if (name === "list_files"){
+//         const entries = await readdir(sp.toString(), { withFileTypes: true });
    
-        return entries
-      .filter((e) => !["node_modules", "target", ".git"].includes(e.name))
-      .map((e) => (e.isDirectory() ? e.name + "/" : e.name))
-      .join("\n") || "(empty)";
-    }
+//         return entries
+//       .filter((e) => !["node_modules", "target", ".git"].includes(e.name))
+//       .map((e) => (e.isDirectory() ? e.name + "/" : e.name))
+//       .join("\n") || "(empty)";
+//     }
 
-     if (name === "read_file") return readFile(sp.toString(), "utf8");
+//      if (name === "read_file") return readFile(sp.toString(), "utf8");
   
-     throw new Error(`Unknown tool: ${name}`);
-}
+//      throw new Error(`Unknown tool: ${name}`);
+// }
