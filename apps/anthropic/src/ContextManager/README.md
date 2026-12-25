@@ -1,49 +1,70 @@
-# Using the context manager
+# Running the read-only agent
 
-Create one manager per read-only task. Bun and ripgrep (`rg` on PATH) are required.
-Initialize once. Call `build()` just before each model request. The caller owns the
-model, output allowance, stop handling and turn limit.
+From `apps/anthropic`, install workspace dependencies and ensure Bun and
+ripgrep (`rg`) are on PATH. Run `bun run agent ../.. "Explain the read_file tool"`
+to start a paid session through the configured AICredits gateway. Keep credentials
+in the environment. The CLI uses Claude Haiku 5.5 with 20 turns and 4,096 output
+tokens per request. Incomplete outputs are reported without automatic retries.
 
-```ts
-import { ContextManager } from "../ContextManager/manager";
-import { executeCall } from "../tools/core/executor";
+Each session writes requests, responses, timings, results and final state under
+`logs/<session-id>/`. These files can contain source text and model output.
+Keep them private even though configured API credentials are redacted.
 
-const manager = await ContextManager.initialize({ root, task });
+## Request lifecycle
 
-// Inside your loop, before each request
-const request = manager.build();
-const response = await client.messages.create({ model, max_tokens: 4096, ...request });
+`runAgent` in `src/agent/agent.ts` owns the model call, stop decisions and tool
+execution. Each task has a separate `AgentState` and `SessionMemory`.
 
-// In the tool_use branch, after checking the stop reason
-if (response.stop_reason === "tool_use") {
-  const results = [];
-  for (const call of response.content) {
-    if (call.type === "tool_use") {
-      results.push(await executeCall(manager.toolContext, call, manager.registry));
-    }
-  }
-  manager.recordTurn(response.content, results);
-}
-```
+1. `ContextManager.initialize({ root, task })` loads the project rules, directory
+   listing, tool registry and a read-only repository snapshot.
+2. `manager.build(focus?)` prepares a fresh request using the original task,
+   complete previous exchanges, recent sources, notes and ranked file hints.
+   Only the prepared copy receives navigation hints or budget edits.
+3. `manager.recordAssistant(response)` saves every assistant response including
+   the final one. It tracks stop reasons, input, output, cache reads and writes.
+4. For a tool-use response, pass each call to
+   `executeCall(manager.toolContext, call, manager.registry)`. Finish the whole
+   batch with `manager.recordToolResults(results)` before the next build.
+   Results are ordered by call ID and recorded together in one user message.
+   `recordTurn` remains available for callers with a complete exchange.
 
-The manager retains completed tool exchanges in memory. Each build reads the
-registry again and appends fresh navigation hints to the final user message
-after any tool results. Hints use the task and recent local sources. Pass an
-optional search phrase to `build(focus)` to refine ranking. The raw exchanges
-are preserved without hints. History compaction and persistent notes are out of scope.
+## Tools and memory
 
-Search uses an initialization snapshot. Reinitialize after project changes.
-The index contains up to 3,000 text files, 1 MiB per file and 16 MiB overall.
-Hidden, ignored, binary, dependency, generated, logs and bench files are
-excluded from discovery. Exclusions are search filters, not permissions for
-direct file reads. Use the isolated project copy for evaluation.
+- `list_files` lists a directory. `read_file` supports a zero-based UTF-16
+  offset and a page limit of up to 12,000 units. Use `metadata.nextOffset`
+  to continue. The old string-returning API still accepts `read_files`.
+- `search_files` matches partial paths. `search_content` finds literal text
+  and returns line numbers, offsets and excerpts. Search cursors count hits.
+  The initialization index excludes ignored, hidden, binary, dependency, log
+  and benchmark files. It covers up to 3,000 files, 1 MiB each, 16 MiB total.
+  Search filters do not restrict direct reads. Start a fresh task after changes.
+- Successful tool observations can be cited by their tool use IDs in
+  `update_notes`. `read_notes` returns notes and observations for this session.
+  References establish provenance, not the truth of a model's interpretation.
+- Set `AGENT_WEB=1` to enable Firecrawl's `web_search` and `web_scrape`.
+  Searches and URLs are sent to an external service. Keep private data out of them.
 
-`search_files` matches partial paths. `search_content` matches exact text.
-Both accept a project-relative path scope. Search pagination counts matches.
-Each content hit gives a one-based line and a zero-based UTF-16 offset for
-`read_files`. Structured reads default to 12,000 UTF-16 units. Pass
-`metadata.nextOffset` as the next offset to continue. The legacy string API
-still reads the full file when given only a path.
+## Budget and caching
 
-Run the offline tests from apps/anthropic with
-`bun test src/ContextManager/manager.test.ts`.
+`AGENT_BUDGET` defaults to 32,000 estimated tokens, including 4,096 reserved
+for output and 1,024 for safety. The local estimate uses serialized UTF-8 bytes
+divided by three. Actual usage comes from the model response. Older recoverable
+results are pruned first. Under further pressure entire old exchanges become a
+bounded digest of call IDs, sources, statuses and excerpts. The task and latest
+exchange stay intact. If they cannot fit, the agent stops with `context_budget`.
+Raw messages remain available in state.
+
+`AGENT_CACHE=1` adds an ephemeral cache breakpoint before the changing hints.
+Verify gateway support and cache usage in session logs. Caching is off by default.
+
+## Verification and comparison
+
+Run `bun run typecheck` and `bun run test` locally. With the original ignored
+baseline logs present, `bun bench/replay.ts` exercises recorded tool calls
+offline. It cannot evaluate new answers.
+
+`python3 bench/run.py --prepare` verifies the original project and task hashes
+and copies the current agent separately. `--run` starts 24 paid trials in a
+new directory. Benchmark mode disables web, notes, budget edits and caching.
+Run `python3 bench/analyze.py <batch>` to inspect metrics. Use a fresh grades
+file for new model responses. Never reuse the original correctness labels.

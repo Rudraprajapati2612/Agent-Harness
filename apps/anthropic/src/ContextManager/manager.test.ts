@@ -67,7 +67,7 @@ test("index skips ignored, sensitive, benchmark and binary files", async () => {
   expect([...manager.repository.search("files", "alias")]).toEqual([]);
   for (const path of [".env", "alias", ".."]) {
     await expect(
-      runToolResult(manager.toolContext, "read_files", { path }),
+      runToolResult(manager.toolContext, "read_file", { path }),
     ).rejects.toThrow();
   }
   await expect(
@@ -80,14 +80,14 @@ test("index skips ignored, sensitive, benchmark and binary files", async () => {
 test("recover content beyond a page, with UTF-16 offsets and no broken pairs", async () => {
   const context = manager.toolContext;
   const path = "large.lock";
-  const first = await runToolResult(context, "read_files", { path });
+  const first = await runToolResult(context, "read_file", { path });
   expect(first.metadata).toMatchObject({
     truncated: true,
     nextOffset: 11999,
     totalChars: large.length,
     source: path,
   });
-  const second = await runToolResult(context, "read_files", {
+  const second = await runToolResult(context, "read_file", {
     path,
     offset: first.metadata.nextOffset,
   });
@@ -99,12 +99,12 @@ test("recover content beyond a page, with UTF-16 offsets and no broken pairs", a
   });
   const hit = JSON.parse(search.content)[0];
   expect(hit.line).toBe(2);
-  const result = await runToolResult(context, "read_files", {
+  const result = await runToolResult(context, "read_file", {
     path,
     offset: hit.offset,
   });
   expect(result.content).toBe("needle42");
-  expect(await runTool(root, "read_files", { path })).toBe(large);
+  expect(await runTool(root, "read_file", { path })).toBe(large);
 });
 
 test("file search supports scoped pages and rejects invalid inputs", async () => {
@@ -129,7 +129,7 @@ test("complete batches preserve IDs, assistant blocks and errors across builds",
       type: "tool_use",
       caller: { type: "direct" },
       id: "a",
-      name: "read_files",
+      name: "read_file",
       input: { path: file },
     },
     {
