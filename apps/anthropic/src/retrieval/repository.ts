@@ -1,0 +1,209 @@
+import { readFile, stat, realpath } from "node:fs/promises";
+import path from "node:path";
+import { safePath } from "../tools/filesystem/safe_path";
+
+const MAX_FILES = 3000;
+const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 1024 * 1024;
+const ignored = [
+  "node_modules",
+  "target",
+  "dist",
+  "out",
+  "build",
+  "coverage",
+  "logs",
+  "bench",
+  "vendor",
+];
+const stopWords = new Set(
+  "the and this that with from how what which for are does into its explain please".split(
+    " ",
+  ),
+);
+
+interface Document {
+  path: string;
+  text: string;
+  symbols: string[];
+}
+
+export interface Match {
+  path: string;
+  line?: number;
+  offset?: number;
+  excerpt?: string;
+}
+
+// A bounded, read-only snapshot for a single task. ripgrep handles nested
+// ignore rules even in the benchmark copy, which has no .git directory.
+export class RepositoryIndex {
+  private readonly documents: Document[] = [];
+  private constructor(readonly root: string) {}
+  limited = false;
+
+  static async create(root: string) {
+    const index = new RepositoryIndex(await realpath(root));
+    if (!Bun.which("rg"))
+      throw new Error("Install ripgrep (rg) to index the repository");
+    const scan = Bun.spawn(
+      [
+        "rg",
+        "--no-config",
+        "--files",
+        "--no-require-git",
+        "-0",
+        ...ignored.flatMap((name) => ["-g", "!" + name + "/"]),
+        "-g",
+        "!*.pem",
+        "-g",
+        "!*.key",
+        "-g",
+        "!*.p12",
+        "-g",
+        "!*.pfx",
+      ],
+      { cwd: index.root, stdout: "pipe", stderr: "ignore" },
+    );
+    const paths = (await new Response(scan.stdout).text())
+      .split("\0")
+      .filter(Boolean)
+      .sort();
+    if ((await scan.exited) > 1) index.limited = true;
+    let bytes = 0;
+    for (const file of paths) {
+      if (index.documents.length >= MAX_FILES || bytes >= MAX_BYTES) {
+        index.limited = true;
+        break;
+      }
+      try {
+        const full = await safePath(index.root, file);
+        const info = await stat(full);
+        if (!info.isFile()) continue;
+        if (info.size > MAX_FILE_BYTES || bytes + info.size > MAX_BYTES) {
+          index.limited = true;
+          continue;
+        }
+        const buffer = await readFile(full);
+        if (buffer.includes(0)) continue;
+        const text = buffer.toString("utf8");
+        bytes += buffer.length;
+        const symbols = [];
+        for (const m of text.matchAll(
+          /^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|type|interface)\s+([\w$]+)/gm,
+        )) {
+          symbols.push(m[1]!);
+          if (symbols.length === 6) break;
+        }
+        index.documents.push({ path: file, text, symbols });
+      } catch {
+        index.limited = true;
+      }
+    }
+    return index;
+  }
+
+  // Group by workspace or top-level folder so one large package cannot fill the map.
+  map(limit = 20) {
+    const groups = new Map<string, { files: number; examples: string[] }>();
+    for (const doc of this.documents) {
+      const parts = doc.path.split("/");
+      const key =
+        parts.length === 1
+          ? "."
+          : parts
+              .slice(0, /^(apps|packages)$/.test(parts[0]!) ? 2 : 1)
+              .join("/");
+      const group = groups.get(key) ?? { files: 0, examples: [] };
+      group.files++;
+      if (group.examples.length < 4)
+        group.examples.push(path.relative(key, doc.path));
+      groups.set(key, group);
+    }
+    return {
+      groups: Object.fromEntries([...groups].slice(0, limit)),
+      limited: this.limited || groups.size > limit,
+    };
+  }
+
+  relevant(query: string, limit = 6) {
+    const terms = [...new Set(query.toLowerCase().match(/[a-z0-9_$-]{3,}/g))]
+      .filter((t) => !stopWords.has(t))
+      .slice(0, 32);
+    const candidates = this.documents.map((doc) => {
+      const file = doc.path.toLowerCase();
+      const base = path.parse(file).name;
+      const symbols = doc.symbols.join(" ").toLowerCase();
+      const text = doc.text.toLowerCase();
+      let score = 0;
+      for (const term of terms) {
+        if (base === term) score += 12;
+        else if (file.includes(term)) score += 4;
+        if (symbols.includes(term)) score += 4;
+        if (text.includes(term)) score += term.includes("_") ? 6 : 1;
+      }
+      return { score, doc };
+    });
+    // Include local dependencies of the strongest hits. A helper may contain
+    // none of the words in a task even though an entry point imports it.
+    const ranked = candidates
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+    const imports = new Map<string, number>();
+    for (const { doc, score } of ranked.slice(0, 3)) {
+      for (const m of doc.text.matchAll(/\bfrom\s+["'](\.[^"'\n]+)["']/g)) {
+        const key = path
+          .join(path.dirname(doc.path), m[1]!)
+          .replace(/\.[jt]sx?$/, "");
+        if (!imports.has(key)) imports.set(key, score * 0.75);
+      }
+    }
+    return candidates
+      .map(({ doc, score }) => ({
+        path: doc.path,
+        symbols: doc.symbols,
+        score: Math.max(
+          score,
+          imports.get(doc.path.replace(/\.[jt]sx?$/, "")) ?? 0,
+        ),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+  }
+
+  *search(
+    kind: "files" | "content",
+    query: string,
+    scope?: string,
+  ): Generator<Match> {
+    if (!query) throw new Error("Empty query");
+    for (const doc of this.documents) {
+      if (scope && doc.path !== scope && !doc.path.startsWith(scope + "/"))
+        continue;
+      if (kind === "files") {
+        if (doc.path.toLowerCase().includes(query.toLowerCase()))
+          yield { path: doc.path };
+        continue;
+      }
+      // Literal, case-sensitive matches preserve offsets even for Unicode text.
+      let start = 0,
+        line = 1;
+      while (start < doc.text.length) {
+        const offset = doc.text.indexOf(query, start);
+        if (offset < 0) break;
+        for (let i = start; i < offset; i++) if (doc.text[i] === "\n") line++;
+        yield {
+          path: doc.path,
+          line,
+          offset,
+          excerpt: doc.text.slice(
+            Math.max(0, offset - 80),
+            offset + query.length + 100,
+          ),
+        };
+        start = offset + query.length;
+      }
+    }
+  }
+}
