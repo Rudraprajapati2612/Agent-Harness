@@ -17,6 +17,12 @@ def measure(folder):
     for i in range(1,21):
         base = f'turn-{i}'
         req = load(logs/(base+'.json'))
+        # Navigation hints are generated anew for each request, outside raw history.
+        last = req['messages'][-1]
+        if (isinstance(last['content'],list) and last['content'][-1].get('text','').startswith('Repository navigation hints (')):
+            last['content'].pop()
+            if len(req['messages']) == 1:
+                last['content'] = last['content'][0]['text']
         if history is not None:
             assert history == req['messages']
         history = req['messages']
@@ -35,7 +41,7 @@ def measure(folder):
         if inr is not None:
             inr = inr+u['cost'] if 'cost' in u else None
         blocks = [block for block in res['content'] if block['type']=='tool_use']
-        if not blocks:
+        if not blocks or res['stop_reason']!='tool_use':
             break
         results = load(logs/(base+'-results.json'))
         history.extend([dict(role='assistant',content=res['content']),dict(role='user',content=results)])
@@ -47,6 +53,9 @@ def measure(folder):
                 continue
             if block['name']=='read_file':
                 files.append(str((folder.parent/'context-engineering'/block['input']['path']).resolve().relative_to((folder.parent/'context-engineering').resolve())))
+            if (logs/'session.json').exists():
+                cuts += bool(json.loads(result['content'])['metadata']['truncated'])
+                continue
             cuts += bool(re.search(r'\n\[cut: \d+ more character \]$',result['content']))
     return dict(**row,turns=i,calls=calls,files=files,unique=len(set(files)),repeats=len(files)-len(set(files)),
         cuts=cuts,errors=errors,input_raw=raw,input_total=raw+read+write,output=output,cache_read=read,

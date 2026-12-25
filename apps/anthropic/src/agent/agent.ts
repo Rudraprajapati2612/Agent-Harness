@@ -1,118 +1,169 @@
-
+import {
+  BudgetExceeded,
+  DEFAULT_BUDGET,
+  OUTPUT_TOKENS,
+} from "../ContextManager/budget";
 import Anthropic from "@anthropic-ai/sdk";
-import { mkdir } from "node:fs/promises";
-import { buildSystemPrompt, clip } from "./contex";
-import { runTool, tools } from "./tools";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ContextManager } from "../ContextManager/manager";
+import { createRegistry } from "../tools";
+import { executeCall } from "../tools/core/executor";
+import type { ResponseRecord } from "./state";
 
-const [root, ...taskParts] = process.argv.slice(2);
-const task = taskParts.join(" ");
+type Request = Anthropic.MessageCreateParamsNonStreaming;
+type AgentOptions = {
+  root: string;
+  task: string;
+  send?: (request: Request) => Promise<ResponseRecord>;
+  web?: boolean;
+  memory?: boolean;
+  budget?: number | false;
+  cache?: boolean;
+  logDir?: string;
+};
 
-if (!root || !task) {
-  console.error("Give proper folder path and task");
-  process.exit(1);
+function redact(text: string) {
+  for (const key of [
+    process.env.AICREDITS_API_KEY,
+    process.env.ANTHROPIC_AUTH_TOKEN,
+    process.env.ANTHROPIC_API_KEY,
+    process.env.FIRECRAWL_API_KEY,
+  ]) {
+    if (key)
+      text = text
+        .replaceAll(key, "[redacted]")
+        .replaceAll(JSON.stringify(key).slice(1, -1), "[redacted]");
+  }
+  return text;
 }
 
-const client = new Anthropic({
-  baseURL: "https://api.aicredits.in",
-  authToken: process.env.AICREDITS_API_KEY
-});
-
-const model = "anthropic/claude-haiku-5-5";
-
-const system = await buildSystemPrompt(root);
-
-// Anthropic uses messages instead of Gemini history steps.
-const messages: Anthropic.MessageParam[] = [
-  {
-    role: "user",
-    content: task
-  }
-];
-
-await mkdir("logs", { recursive: true });
-
-
-let finished = false;
-
-for (let turn = 1; turn <= 20 && !finished; turn++) {
-
-  const req = {
-    model,
-    system,
-    tools,
-    messages,
-    max_tokens: 4096
-  };
-
-  await Bun.write(
-    `logs/turn-${turn}.json`,
-    JSON.stringify(req, null, 2)
-  );
-
-  const res = await client.messages.create(req);
-
-  // Save Claude's complete response in conversation history.
-  messages.push({
-    role: "assistant",
-    content: res.content
+function createSender() {
+  const client = new Anthropic({
+    baseURL: "https://api.aicredits.in",
+    authToken: process.env.AICREDITS_API_KEY,
   });
+  return (request: Request) => client.messages.create(request);
+}
 
-  // Find all requested tool calls.
-  const calls = res.content.filter(
-    (block) => block.type === "tool_use"
-  );
-
-  // No tool calls means Claude has finished its response.
-  if (calls.length === 0) {
-    const output = res.content
-      .filter((block) => block.type === "text")
-      .map((block) => block.text)
-      .join("\n");
-
-    console.log("\n========== CLAUDE RESPONSE ==========\n");
-    console.log(output);
-    console.log("\n=====================================\n");
-
-    finished = true;
-    continue;
-  }
-
-  // Execute requested tools.
-  const results: Anthropic.ToolResultBlockParam[] = [];
-
-  for (const call of calls) {
-
-    console.log(
-      `> ${call.name} ${JSON.stringify(call.input)}`
+export async function runAgent({
+  root,
+  task,
+  send = createSender(),
+  web = false,
+  memory = true,
+  budget = DEFAULT_BUDGET,
+  cache = false,
+  logDir,
+}: AgentOptions) {
+  // initialize context manager 
+  // context manager initialize state, memory and registry
+  const manager = await ContextManager.initialize({
+    root,
+    task,
+    memory,
+    budget,
+    cache,
+    registry: createRegistry({ web, memory }),
+  });
+  const state = manager.state;
+  const dir = logDir ?? join("logs", state.sessionId);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const record = (name: string, value: unknown) =>
+    writeFile(
+      join(dir, name + ".json"),
+      redact(JSON.stringify(value, null, 2)),
+      { flag: "wx", mode: 0o600 },
     );
-
-    let text: string;
-    let is_error = false;
-
-    try {
-      text = clip(
-        await runTool(root, call.name, call.input)
+  let output = "",
+    reason = "turn_limit";
+  try {
+    for (let turn = 1; turn <= 20; turn++) {
+      const base = "turn-" + turn;
+      const req: Request = {
+        model: "anthropic/claude-haiku-5-5",
+        max_tokens: OUTPUT_TOKENS,
+        ...manager.build(),
+      };
+      await record(base, req);
+      const start = performance.now();
+      let response: ResponseRecord;
+      try {
+        response = await send(req);
+      } catch (error) {
+        const failure = {
+          turn,
+          message: "Model request failed",
+          status:
+            error instanceof Anthropic.APIError ? error.status : undefined,
+        };
+        state.errors.push(failure);
+        await record(base + "-error", {
+          ...failure,
+          latency_ms: performance.now() - start,
+        });
+        reason = "api_error";
+        throw new Error(failure.message);
+      }
+      await record(base + "-response", {
+        latency_ms: performance.now() - start,
+        response,
+      });
+      manager.recordAssistant(response);
+      const calls = response.content.filter(
+        (block) => block.type === "tool_use",
       );
-    } catch (e) {
-      text = String(e);
-      is_error = true;
+      if (response.stop_reason !== "tool_use" || !calls.length) {
+        output = response.content
+          .filter((block) => block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
+        reason = response.stop_reason ?? "unknown";
+        break;
+      }
+      const results = [];
+      for (const call of calls)
+        results.push(
+          await executeCall(manager.toolContext, call, manager.registry),
+        );
+      await record(base + "-results", manager.recordToolResults(results));
     }
-
-    results.push({
-      type: "tool_result",
-      tool_use_id: call.id,
-      content: text,
-      is_error
-    });
+  } catch (error) {
+    if (!(error instanceof BudgetExceeded)) throw error;
+    reason = "context_budget";
+    state.errors.push({ turn: state.stops.length + 1, message: error.message });
+  } finally {
+    await record("session", { reason, state });
   }
-
-  // Send all tool results back in one user message.
-  messages.push({
-    role: "user",
-    content: results
-  });
+  return { output, reason, state };
 }
 
-if (!finished) {
-  console.log("Stopped: reached 20 turns");
+if (import.meta.main) {
+  const [root, ...words] = process.argv.slice(2);
+  const task = words.join(" ");
+  if (!root || !task) {
+    console.error("Usage: bun run agent <root> <task>");
+    process.exit(1);
+  }
+  try {
+    const benchmark = process.env.AGENT_BENCH === "1";
+    const { output, reason } = await runAgent({
+      root,
+      task,
+      web: !benchmark && process.env.AGENT_WEB === "1",
+      memory: !benchmark,
+      budget: benchmark
+        ? false
+        : Number(process.env.AGENT_BUDGET ?? DEFAULT_BUDGET),
+      cache: !benchmark && process.env.AGENT_CACHE === "1",
+      logDir: benchmark ? "logs" : undefined,
+    });
+    if (output) console.log(redact(output));
+    if (reason !== "end_turn") console.error("Stopped:", reason);
+  } catch {
+    console.error(
+      "Agent failed. Check the project root, ripgrep and session logs.",
+    );
+    process.exitCode = 1;
+  }
 }

@@ -11,7 +11,7 @@ export function clip (input: string) : string{
 
 
 export async function buildSystemPrompt(root:string): Promise<string> {
-    const rules = await runTool(root, "read_files", { path: "AGENTS.md" }).catch(()=> "None");
+    const rules = await runTool(root, "read_file", { path: "AGENTS.md" }).catch(()=> "None");
 
     const tree = await runTool(root, "list_files", { path: "." });
   return [

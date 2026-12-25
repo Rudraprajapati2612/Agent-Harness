@@ -1,33 +1,33 @@
 import type { AgentTool } from "./types";
 
-export class ToolRegistry{
-    private readonly tools = new Map<string,AgentTool>
-    
-    register(tool: AgentTool) : void {
-        const name = tool.definition.name ;
+export class ToolRegistry {
+  private readonly tools = new Map<string, AgentTool>();
 
-        if(this.tools.has(name)){
-            throw new Error(`Tool already registered : ${name}`)
-        }
+  register(tool: AgentTool): void {
+    const name = tool.definition.name;
 
-        this.tools.set(name,tool)
+    if (this.tools.has(name)) {
+      throw new Error(`Tool already registered : ${name}`);
     }
 
-    get(name : string) : AgentTool{
-        const tool = this.tools.get(name);
+    this.tools.set(name, tool);
+  }
 
-        if(!tool){
-            throw new Error(`Unkown tool : ${name}`)
-        }
+  get(name: string): AgentTool {
+    // Accept the former spelling without advertising a duplicate tool.
+    const tool =
+      this.tools.get(name) ??
+      (name === "read_files" ? this.tools.get("read_file") : undefined);
 
-        return tool
+    if (!tool) {
+      throw new Error(`Unknown tool : ${name}`);
     }
 
+    return tool;
+  }
 
   getDefinitions() {
-    return Array.from(this.tools.values()).map(
-      tool => tool.definition
-    );
+    return Array.from(this.tools.values()).map((tool) => tool.definition);
   }
 
   list() {

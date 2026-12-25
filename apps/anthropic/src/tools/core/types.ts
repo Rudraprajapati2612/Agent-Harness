@@ -1,8 +1,10 @@
+import type { SessionMemory } from "../../memory/session";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { RepositoryIndex } from "../../retrieval/repository";
 
 export interface ToolContext {
   root: string;
+  memory?: SessionMemory;
   repository?: RepositoryIndex;
 }
 

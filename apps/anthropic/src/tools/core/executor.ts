@@ -1,4 +1,4 @@
-import { registery } from "..";
+import { registry as defaultRegistry } from "..";
 import { asResult, type ToolContext, type ToolResult } from "./types";
 import type { ToolRegistry } from "./registry";
 
@@ -6,7 +6,7 @@ export async function runToolResult(
   context: ToolContext,
   name: string,
   input: unknown,
-  registry: ToolRegistry = registery,
+  registry: ToolRegistry = defaultRegistry,
 ): Promise<ToolResult> {
   const tool = registry.get(name);
   return tool.executeResult
@@ -19,7 +19,7 @@ export async function runTool(
   name: string,
   input: unknown,
 ): Promise<string> {
-  return registery.get(name).execute(input, { root });
+  return defaultRegistry.get(name).execute(input, { root });
 }
 
 export interface ToolExecution extends ToolResult {
@@ -33,7 +33,7 @@ export interface ToolExecution extends ToolResult {
 export async function executeCall(
   context: ToolContext,
   call: { id: string; name: string; input: unknown },
-  registry: ToolRegistry = registery,
+  registry: ToolRegistry = defaultRegistry,
 ): Promise<ToolExecution> {
   const { id, name, input } = call;
   const start = performance.now();

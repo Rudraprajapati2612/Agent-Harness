@@ -5,7 +5,7 @@ import type { ToolContext } from "../core/types";
 import { safePath } from "./safe_path";
 
 const read = defineTool({
-  name: "read_files",
+  name: "read_file",
   description:
     "Read a project file. Pass offset and limit to page through text. Offsets are zero-based UTF-16 units. Use nextOffset to continue.",
   schema: z.object({
