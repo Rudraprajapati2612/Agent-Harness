@@ -1,0 +1,133 @@
+use crate::protocol::*;
+use std::{env, path::PathBuf, process::Stdio};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command as Process,
+    sync::mpsc::{Receiver, Sender},
+    time::{Duration, timeout},
+};
+
+fn harness() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("ORBIT_HARNESS") {
+        return std::fs::canonicalize(path).ok();
+    }
+    let exe = env::current_exe().ok()?;
+    exe.ancestors()
+        .filter(|p| p.ends_with("apps/orbit-tui"))
+        .map(|p| p.join("../anthropic/src/orbit.ts"))
+        .chain(env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/orbit/harness.ts")))
+        .find_map(|p| p.canonicalize().ok())
+}
+pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) -> Result<(), &'static str> {
+    let entry = harness().ok_or("Set ORBIT_HARNESS to apps/anthropic/src/orbit.ts")?;
+    let source = entry.parent().ok_or("Invalid ORBIT_HARNESS path")?;
+    let home = if source.ends_with("src") {
+        source.parent().unwrap_or(source)
+    } else {
+        source
+    };
+    let mut child = Process::new("bun")
+        .current_dir(home)
+        .arg(&entry)
+        .env(
+            "ORBIT_ROOT",
+            env::current_dir().map_err(|_| "Workspace inaccessible")?,
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "Cannot launch Bun. Install bun and run bun install.")?;
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let result = loop {
+        tokio::select! {
+            line=output.next_line()=>match line{
+                Ok(Some(raw))=>{
+                    let Ok(p)=serde_json::from_str::<Packet>(&raw)else{break Err("Invalid harness message. Check protocol version.")};
+                    if p.v!=1{break Err("Unsupported Orbit protocol version")}
+                    if tx.send(p).await.is_err(){break Ok(())}
+                },
+                _=>break Err("Harness disconnected. Check Bun, bun install and ripgrep, then restart.")
+            },
+            cmd=rx.recv()=>{
+                let cmd=cmd.unwrap_or(Command::Shutdown);
+                let mut v=serde_json::to_value(&cmd).unwrap();v["v"]=1.into();
+                if input.write_all(format!("{v}\n").as_bytes()).await.is_err(){break Err("Harness input closed. Restart Orbit.")}
+                if cmd==Command::Shutdown{break Ok(())}
+            }
+        }
+    };
+    drop(input);
+    if timeout(Duration::from_secs(1), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    result
+}
+pub async fn metadata() -> (String, (usize, usize)) {
+    let git = |args: &'static [&'static str]| async move {
+        Process::new("git")
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .kill_on_drop(true)
+            .output()
+            .await
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                clean(&String::from_utf8_lossy(&o.stdout))
+                    .trim()
+                    .to_string()
+            })
+    };
+    let branch = match git(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await {
+        Some(b) => b,
+        None => git(&["rev-parse", "--short", "HEAD"])
+            .await
+            .map_or("—".into(), |b| format!("detached {b}")),
+    };
+    let mut n = (0, 0);
+    if let Some(out) = git(&["-c", "core.fsmonitor=false", "status", "--porcelain"]).await {
+        for l in out.lines() {
+            if l.starts_with("??") || l.starts_with("A") {
+                n.0 += 1
+            } else {
+                n.1 += 1
+            }
+        }
+    }
+    (branch, n)
+}
+pub async fn files() -> Vec<String> {
+    let Ok(mut child) = Process::new("rg")
+        .args([
+            "--files",
+            "--no-config",
+            "--no-require-git",
+            "-g",
+            "!*.pem",
+            "-g",
+            "!*.key",
+            "-g",
+            "!target",
+            "-g",
+            "!node_modules",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+    else {
+        return vec![];
+    };
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut files = vec![];
+    while let Ok(Some(path)) = lines.next_line().await {
+        files.push(clean(&path));
+        if files.len() == 50000 {
+            break;
+        }
+    }
+    files
+}

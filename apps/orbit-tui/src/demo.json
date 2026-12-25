@@ -1,0 +1,20 @@
+[
+  {
+    "path": "src/middleware/rate-limit.ts",
+    "added": 58,
+    "removed": 0,
+    "patch": "@@ -0,0 +1,21 @@\n+import { Elysia } from 'elysia';\n+import { redis } from '../config/redis';\n+\n+export interface RateLimitConfig {\n+  windowMs: number;\n+  maxRequests: number;\n+}\n+\n+const SLIDING_WINDOW_LUA = `\n+  redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1] - ARGV[2])\n+  redis.call('ZADD', KEYS[1], ARGV[1], ARGV[3])\n+  redis.call('PEXPIRE', KEYS[1], ARGV[2])\n+  return redis.call('ZCARD', KEYS[1])\n+`;\n+\n+export const rateLimiter = (cfg: RateLimitConfig) =>\n+  new Elysia({ name: 'rate-limit' }).onBeforeHandle(async ({ request, set }) => {\n+    const ip = request.headers.get('x-forwarded-for') ?? '127.0.0.1';\n+    const count = Number(await redis.eval(SLIDING_WINDOW_LUA, 1, `rl:${ip}`, Date.now(), cfg.windowMs, crypto.randomUUID()));\n+    if (count > cfg.maxRequests) { set.status = 429; return { error: 'Too Many Requests' }; }\n+  });"
+  },
+  {
+    "path": "src/index.ts",
+    "added": 11,
+    "removed": 8,
+    "patch": "@@ -1,4 +1,5 @@\n import { Elysia } from 'elysia';\n import { authPlugin } from './middleware/auth';\n+import { rateLimiter } from './middleware/rate-limit';\n \n@@ -14,10 +16,13 @@\n const app = new Elysia()\n-  .use(authPlugin)\n+  .use(rateLimiter({ windowMs: 60_000, maxRequests: 120 }))\n+  .use(authPlugin)\n+  .get('/api/orders', ({ store }) => store.orders)\n   .listen(3000);"
+  },
+  {
+    "path": "tests/rate-limit.test.ts",
+    "added": 55,
+    "removed": 0,
+    "patch": "@@ -0,0 +1,12 @@\n+import { describe, expect, test } from 'bun:test';\n+import { Elysia } from 'elysia';\n+import { rateLimiter } from '../src/middleware/rate-limit';\n+\n+describe('sliding window rate limiter', () => {\n+  test('returns 429 once maxRequests is exceeded', async () => {\n+    const app = new Elysia().use(rateLimiter({ windowMs: 1000, maxRequests: 2 })).get('/', () => 'ok');\n+    expect((await app.handle(new Request('http://localhost/'))).status).toBe(200);\n+    expect((await app.handle(new Request('http://localhost/'))).status).toBe(200);\n+    expect((await app.handle(new Request('http://localhost/'))).status).toBe(429);\n+  });\n+});"
+  }
+]
