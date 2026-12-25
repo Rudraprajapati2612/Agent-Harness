@@ -1,6 +1,4 @@
-import {readFile} from "node:fs/promises";
-import path from "node:path";
-import { runTool } from "./tools/tools";
+import { runTool } from "./tools/core/executor";
 const MAX_CHARS = 12000
 
 export function clip (input: string) : string{
@@ -13,7 +11,7 @@ export function clip (input: string) : string{
 
 
 export async function buildSystemPrompt(root:string): Promise<string> {
-    const rules = await readFile(path.join(root,"AGENTS.md"),"utf-8").catch(()=> "None");
+    const rules = await runTool(root, "read_files", { path: "AGENTS.md" }).catch(()=> "None");
 
     const tree = await runTool(root, "list_files", { path: "." });
   return [
