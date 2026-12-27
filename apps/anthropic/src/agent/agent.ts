@@ -21,9 +21,17 @@ type AgentOptions = {
   budget?: number | false;
   cache?: boolean;
   logDir?: string;
+  interactive?: {
+    manager: ContextManager;
+    signal: AbortSignal;
+    execute: (
+      call: Anthropic.ToolUseBlock,
+      run: () => ReturnType<typeof executeCall>,
+    ) => ReturnType<typeof executeCall>;
+  };
 };
 
-function redact(text: string) {
+export function redact(text: string) {
   for (const key of [
     process.env.AICREDITS_API_KEY,
     process.env.ANTHROPIC_AUTH_TOKEN,
@@ -55,30 +63,36 @@ export async function runAgent({
   budget = DEFAULT_BUDGET,
   cache = false,
   logDir,
+  interactive,
 }: AgentOptions) {
-  // initialize context manager 
+  // initialize context manager
   // context manager initialize state, memory and registry
-  const manager = await ContextManager.initialize({
-    root,
-    task,
-    memory,
-    budget,
-    cache,
-    registry: createRegistry({ web, memory }),
-  });
+  const manager =
+    interactive?.manager ??
+    (await ContextManager.initialize({
+      root,
+      task,
+      memory,
+      budget,
+      cache,
+      registry: createRegistry({ web, memory }),
+    }));
   const state = manager.state;
   const dir = logDir ?? join("logs", state.sessionId);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!interactive) await mkdir(dir, { recursive: true, mode: 0o700 });
   const record = (name: string, value: unknown) =>
-    writeFile(
-      join(dir, name + ".json"),
-      redact(JSON.stringify(value, null, 2)),
-      { flag: "wx", mode: 0o600 },
-    );
+    interactive
+      ? Promise.resolve()
+      : writeFile(
+          join(dir, name + ".json"),
+          redact(JSON.stringify(value, null, 2)),
+          { flag: "wx", mode: 0o600 },
+        );
   let output = "",
     reason = "turn_limit";
   try {
     for (let turn = 1; turn <= 20; turn++) {
+      interactive?.signal.throwIfAborted();
       const base = "turn-" + turn;
       const req: Request = {
         model: "anthropic/claude-haiku-5-5",
@@ -122,10 +136,14 @@ export async function runAgent({
         break;
       }
       const results = [];
-      for (const call of calls)
+      for (const call of calls) {
+        interactive?.signal.throwIfAborted();
+        const run = () =>
+          executeCall(manager.toolContext, call, manager.registry);
         results.push(
-          await executeCall(manager.toolContext, call, manager.registry),
+          await (interactive ? interactive.execute(call, run) : run()),
         );
+      }
       await record(base + "-results", manager.recordToolResults(results));
     }
   } catch (error) {

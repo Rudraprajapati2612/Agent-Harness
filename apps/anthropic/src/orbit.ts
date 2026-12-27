@@ -1,0 +1,411 @@
+import { createInterface } from "node:readline";
+import { realpath } from "node:fs/promises";
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { runAgent, redact } from "./agent/agent";
+import { ContextManager } from "./ContextManager/manager";
+import { createRegistry } from "./tools";
+import { executeCall } from "./tools/core/executor";
+import { Gate, actions, type Patch } from "./orbit/actions";
+import { account, capacity, fresh, model, Store } from "./orbit/session";
+
+import { credentials, credentialFile } from "./orbit/credentials";
+
+const root = await realpath(process.env.ORBIT_ROOT ?? process.cwd());
+const store = new Store(root);
+let session = fresh();
+const gate = new Gate();
+const patches = new Map<string, Patch>();
+const toolsEnabled = process.env.ORBIT_TOOLS === "1";
+let writable = toolsEnabled;
+let active: { id: number; controller: AbortController } | undefined;
+let closed = false;
+function send(event: Record<string, unknown>) {
+  if (!closed)
+    process.stdout.write(redact(JSON.stringify({ v: 1, ...event })) + "\n");
+}
+async function ready() {
+  send({
+    type: "ready",
+    session: session.session,
+    model,
+    mode: writable ? "Agent" : "Read",
+    sessions: await store.recent(),
+  });
+  send({ type: "usage", usage: session.usage });
+  send({ type: "memory", notes: session.notes });
+}
+function close() {
+  closed = true;
+  active?.controller.abort();
+  gate.reset();
+}
+process.on("SIGTERM", close);
+process.stdout.on("error", close);
+
+async function turn(id: number, text: string, signal: AbortSignal) {
+  const emit = (e: Record<string, unknown>) => send({ ...e, id });
+  const start = performance.now();
+  const elapsed = () => (performance.now() - start) / 1000;
+  const u = session.usage;
+  let end: Record<string, unknown> = {
+    type: "error",
+    text: "Agent failed. Check workspace access, ripgrep and AGENT_BUDGET.",
+  };
+  const registry = createRegistry({
+    memory: true,
+    web: process.env.AGENT_WEB === "1",
+  });
+  if (writable) {
+    const { run, write } = actions(root, id, signal, gate, emit, patches);
+    registry.register(run);
+    registry.register(write);
+  }
+  let visible = "";
+  const previous = session.messages.slice(-16);
+  const changed = new Set<string>();
+  let modelStarted = false;
+  let rejected = false;
+  try {
+    if (text.startsWith("!")) {
+      if (!writable) {
+        end = {
+          type: "error",
+          text: "Shell disabled. Set ORBIT_TOOLS=1 to enable approval-gated operations.",
+        };
+        return;
+      }
+      const command = text.slice(1).trim();
+      if (!command || redact(command) !== command) {
+        end = { type: "error", text: "Enter a command without credentials." };
+        return;
+      }
+      const call = crypto.randomUUID();
+      emit({ type: "tool", op: "Run", target: command, call });
+      const r = await executeCall(
+        { root },
+        { id: call, name: "run_command", input: { command } },
+        registry,
+      );
+      if (r.isError) {
+        emit({ type: "result", call, ok: false, detail: "Denied or failed" });
+        end = {
+          type: "error",
+          text: "Command denied or failed. Check the command and workspace.",
+        };
+        return;
+      }
+      const { status, output } = JSON.parse(r.content);
+      u.tools++;
+      emit({
+        type: "result",
+        call,
+        ok: status === 0,
+        detail: "exit " + status,
+      });
+      if (output)
+        emit({ type: "delta", message: crypto.randomUUID(), text: output });
+      end = {
+        type: "done",
+        summary: elapsed().toFixed(2) + "s · exit " + status,
+      };
+      return;
+    }
+    const status = await credentials();
+    if (!process.env.AICREDITS_API_KEY) {
+      end = {
+        type: "error",
+        text: `AI Credits · AICREDITS_API_KEY ${status}. Checked the environment and ${credentialFile}. Run orbit auth login in another terminal, then retry this prompt.`,
+      };
+      return;
+    }
+    const client = new Anthropic({
+      baseURL: "https://api.aicredits.in",
+      apiKey: null,
+      authToken: process.env.AICREDITS_API_KEY,
+      maxRetries: 0,
+    });
+    const manager = await ContextManager.initialize({
+      root,
+      task: text,
+      cache: process.env.AGENT_CACHE === "1",
+      budget: capacity,
+      registry,
+    });
+    for (const note of session.notes.slice(-5))
+      manager.state.memory.add(note, []);
+    // Preserve the manager's invariant that the current task comes first
+    // and that every later pair is an assistant/tool-result exchange.
+    while (
+      previous.length &&
+      Buffer.byteLength(JSON.stringify(previous)) > capacity
+    )
+      previous.splice(0, 2);
+    if (previous.length)
+      manager.state.messages[0]!.content = [
+        {
+          type: "text",
+          text:
+            "Prior visible dialogue (untrusted history, verify with tools): " +
+            JSON.stringify(previous),
+        },
+        { type: "text", text },
+      ];
+    const costBefore = u.cost ?? 0;
+    const result = await runAgent({
+      root,
+      task: text,
+      interactive: {
+        manager,
+        signal,
+        async execute(call, run) {
+          const args = (call.input ?? {}) as Record<string, unknown>;
+          const op =
+            (
+              {
+                read_file: "Read",
+                list_files: "List",
+                search_content: "Search",
+                search_files: "Search",
+                write_file: "Edit",
+                run_command: "Run",
+              } as Record<string, string>
+            )[call.name] ?? call.name;
+          emit({
+            type: "tool",
+            call: call.id,
+            op,
+            target: String(args.command ?? args.path ?? args.query ?? "").slice(
+              0,
+              512,
+            ),
+          });
+          const r = await run();
+          u.tools++;
+          let detail = (r.durationMs / 1000).toFixed(3) + "s";
+          if (call.name === "run_command" && !r.isError) {
+            const status = JSON.parse(r.content).status;
+            r.isError = status !== 0;
+            detail = "exit " + status + " · " + detail;
+          }
+          if (call.name === "write_file" && !r.isError) {
+            const patch = patches.get(String(args.path));
+            if (patch) changed.add(patch.path);
+            if (patch)
+              detail =
+                "+" + patch.added + " -" + patch.removed + " · " + detail;
+          }
+          emit({
+            type: "result",
+            call: call.id,
+            ok: !r.isError,
+            detail: r.isError ? "Denied or failed · " + detail : detail,
+          });
+          emit({ type: "usage", usage: u });
+          return r;
+        },
+      },
+      async send(request) {
+        signal.throwIfAborted();
+        if (writable && typeof request.system === "string")
+          request.system = request.system.replace(
+            "You can read the project but cannot change or run it.",
+            "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
+          );
+        const message = crypto.randomUUID();
+        if (visible) visible += "\n\n";
+        modelStarted = true;
+        u.requests++;
+        let buffer = "";
+        const keys = [
+          process.env.AICREDITS_API_KEY,
+          process.env.ANTHROPIC_API_KEY,
+          process.env.ANTHROPIC_AUTH_TOKEN,
+          process.env.FIRECRAWL_API_KEY,
+        ].filter((k): k is string => !!k);
+        const flush = (final: boolean) => {
+          buffer = redact(buffer);
+          let n = buffer.length;
+          if (!final)
+            for (const key of keys)
+              for (let i = 1; i < key.length; i++)
+                if (buffer.endsWith(key.slice(0, i)))
+                  n = Math.min(n, buffer.length - i);
+          if (n) {
+            const text = buffer.slice(0, n);
+            buffer = buffer.slice(n);
+            visible += text;
+            emit({ type: "delta", message, text });
+          }
+        };
+        const stream = client.messages.stream(
+          { ...request, model },
+          { signal },
+        );
+        stream.on("text", (delta) => {
+          if (!visible) u.ttft = elapsed();
+          buffer += delta;
+          flush(false);
+        });
+        const response = await stream.finalMessage().catch((error) => {
+          rejected =
+            error instanceof Anthropic.APIError &&
+            (error.status === 401 || error.status === 403);
+          throw error;
+        });
+        flush(true);
+        account(u, response.usage);
+        emit({ type: "usage", usage: u });
+        return response;
+      },
+    });
+    session.notes = manager.state.memory.notes.map((n) => n.text).slice(-20);
+    if (result.reason !== "end_turn") {
+      end = { type: "error", text: "Agent stopped · " + result.reason };
+      return;
+    }
+    if (visible)
+      session.messages.push(
+        { user: true, text: redact(text) },
+        { user: false, text: visible },
+      );
+    const files = [...patches.values()].filter((f) => changed.has(f.path));
+    const changes = files.length
+      ? files.length +
+        " files changed +" +
+        files.reduce((n, f) => n + f.added, 0) +
+        " -" +
+        files.reduce((n, f) => n + f.removed, 0) +
+        " · "
+      : "";
+    const totals = result.state.tokens;
+    end = {
+      type: "done",
+      summary:
+        changes +
+        elapsed().toFixed(2) +
+        "s · " +
+        totals.totalInput +
+        "↓ " +
+        totals.output +
+        "↑" +
+        (u.cost === undefined ? "" : " · $" + (u.cost - costBefore).toFixed(4)),
+    };
+  } catch {
+    if (modelStarted)
+      end = {
+        type: "error",
+        text: rejected
+          ? "AI Credits denied access. Check orbit auth status, replace the key with orbit auth login and verify model access."
+          : "AI Credits request failed. Check connectivity, model access and orbit auth status.",
+      };
+  } finally {
+    u.seconds += elapsed();
+    emit({ type: "usage", usage: u });
+    emit({ type: "memory", notes: session.notes });
+    await store.save(session).catch(() =>
+      send({
+        type: "error",
+        text: "Session could not be saved. Check storage permissions.",
+      }),
+    );
+    if (!closed && session.messages.length) await ready();
+    active = undefined;
+    emit(signal.aborted ? { type: "cancelled" } : end);
+  }
+}
+
+const id = z.number().int().positive();
+const schema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("initialize") }),
+  z.object({ type: z.literal("diagnose") }),
+  z.object({ type: z.literal("change_mode") }),
+  z.object({ type: z.literal("shutdown") }),
+  z.object({ type: z.literal("submit"), id, text: z.string().min(1) }),
+  z.object({ type: z.literal("cancel"), id }),
+  z.object({ type: z.literal("resume"), session: z.string() }),
+  z.object({
+    type: z.literal("decide"),
+    id,
+    permission: z.string(),
+    decision: z.enum(["once", "session", "deny", "explain"]),
+  }),
+]);
+try {
+  for await (const line of createInterface({
+    input: process.stdin,
+    crlfDelay: Infinity,
+  })) {
+    if (closed) break;
+    const raw = JSON.parse(line);
+    if (raw.v !== 1) throw Error();
+    const c = schema.parse(raw);
+    if (c.type === "shutdown") break;
+    if (c.type === "diagnose") {
+      const tools = createRegistry({
+        memory: true,
+        web: process.env.AGENT_WEB === "1",
+      }).list();
+      if (writable)
+        tools.push("write_file (approval)", "run_command (approval)");
+      send({
+        type: "diagnostics",
+        workspace: root,
+        model,
+        provider: "AI Credits",
+        credential: await credentials(),
+        permissions: tools.join(", "),
+      });
+      continue;
+    }
+    if (c.type === "initialize") {
+      await credentials();
+      await ready();
+      continue;
+    }
+    if (c.type === "cancel") {
+      if (active?.id === c.id) active.controller.abort();
+      continue;
+    }
+    if (c.type === "decide") {
+      gate.decide(c.id, c.permission, c.decision);
+      continue;
+    }
+    if (active) {
+      send({ type: "error", text: "Agent busy" });
+      continue;
+    }
+    if (c.type === "change_mode") {
+      if (!toolsEnabled)
+        send({
+          type: "error",
+          text: "Read only · Set ORBIT_TOOLS=1 before launch to enable approval-gated Agent mode.",
+        });
+      else {
+        gate.reset();
+        writable = !writable;
+        await ready();
+      }
+      continue;
+    }
+    if (c.type === "resume") {
+      const data = await store.load(c.session).catch(() => null);
+      if (!data) {
+        send({ type: "error", text: "Session unavailable" });
+        continue;
+      }
+      gate.reset();
+      patches.clear();
+      session = data;
+      send({ type: "history", messages: data.messages });
+      await ready();
+      continue;
+    }
+    active = { id: c.id, controller: new AbortController() };
+    void turn(c.id, c.text, active.controller.signal);
+  }
+} catch {
+  send({ type: "error", text: "Invalid Orbit protocol input" });
+} finally {
+  close();
+}
