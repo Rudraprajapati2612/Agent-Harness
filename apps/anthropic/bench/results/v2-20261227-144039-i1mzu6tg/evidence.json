@@ -1,0 +1,436 @@
+{
+  "lookup-web": {
+    "requirements": [
+      "next dev --port 3000",
+      "next typegen && tsc --noEmit"
+    ],
+    "sources": {
+      "apps/web/package.json": [
+        {
+          "marker": "next dev --port 3000",
+          "line": 7
+        },
+        {
+          "marker": "next typegen && tsc --noEmit",
+          "line": 11
+        }
+      ]
+    }
+  },
+  "lookup-tools": {
+    "requirements": [
+      "node_modules, target and .git",
+      "literal (empty)"
+    ],
+    "sources": {
+      "apps/anthropic/src/tools.ts": [
+        {
+          "marker": "\"node_modules\", \"target\", \".git\"",
+          "line": 71
+        },
+        {
+          "marker": "(empty)",
+          "line": 73
+        }
+      ]
+    }
+  },
+  "trace-button": {
+    "requirements": [
+      "apps/web/app/page.tsx imports @repo/ui/button and passes appName=web",
+      "packages/ui/package.json maps ./* to ./src/*.tsx",
+      "packages/ui/src/button.tsx uses a client onClick alert",
+      "Hello from your web app!"
+    ],
+    "sources": {
+      "apps/web/app/page.tsx": [
+        {
+          "marker": "@repo/ui/button",
+          "line": 2
+        },
+        {
+          "marker": "appName=\"web\"",
+          "line": 66
+        }
+      ],
+      "packages/ui/package.json": [
+        {
+          "marker": "./src/*.tsx",
+          "line": 6
+        }
+      ],
+      "packages/ui/src/button.tsx": [
+        {
+          "marker": "use client",
+          "line": 1
+        },
+        {
+          "marker": "Hello from your ${appName} app!",
+          "line": 15
+        },
+        {
+          "marker": "onClick",
+          "line": 15
+        }
+      ]
+    }
+  },
+  "trace-read": {
+    "requirements": [
+      "agent.ts appends res.content as assistant and processes tool_use blocks in order",
+      "tools.ts requires a string path, canonicalizes root and target, rejects escape and basenames starting .env, reads UTF-8",
+      "contex.ts clips successful output at 12000 JS string units with omitted count",
+      "exceptions become String(e) with is_error true",
+      "one user message holds all tool_result blocks linked by tool_use_id to call.id"
+    ],
+    "sources": {
+      "apps/anthropic/src/agent.ts": [
+        {
+          "marker": "res.content",
+          "line": 57
+        },
+        {
+          "marker": "tool_use_id: call.id",
+          "line": 103
+        },
+        {
+          "marker": "String(e)",
+          "line": 97
+        },
+        {
+          "marker": "is_error = true",
+          "line": 98
+        },
+        {
+          "marker": "content: results",
+          "line": 112
+        },
+        {
+          "marker": "clip(",
+          "line": 93
+        }
+      ],
+      "apps/anthropic/src/tools.ts": [
+        {
+          "marker": "typeof p",
+          "line": 62
+        },
+        {
+          "marker": "realpath(root)",
+          "line": 40
+        },
+        {
+          "marker": "realpath(path.resolve",
+          "line": 42
+        },
+        {
+          "marker": "startsWith(\".env\")",
+          "line": 50
+        },
+        {
+          "marker": "utf8",
+          "line": 76
+        },
+        {
+          "marker": "isAbsolute",
+          "line": 46
+        }
+      ],
+      "apps/anthropic/src/contex.ts": [
+        {
+          "marker": "12000",
+          "line": 4
+        },
+        {
+          "marker": "input.slice",
+          "line": 11
+        },
+        {
+          "marker": "input.length - MAX_CHARS",
+          "line": 11
+        }
+      ]
+    }
+  },
+  "architecture-agents": {
+    "requirements": [
+      "both agent scripts use src/agent.ts, index.ts files are weather demos",
+      "anthropic joins task words while loop takes one task argument after root",
+      "Anthropic messages via AICredits anthropic/claude-haiku-5-5 versus Google interactions gemini-3.8-flash",
+      "both contex.ts files use root AGENTS.md or None plus clipped top-level listing",
+      "both tools.ts files offer list_files and read_file",
+      "Anthropic assistant content then grouped user results versus Google steps then individual function_result steps with store false",
+      "both stop with no calls or after 20 turns, Anthropic sets max_tokens 4096"
+    ],
+    "sources": {
+      "apps/anthropic/package.json": [
+        {
+          "marker": "src/agent.ts",
+          "line": 8
+        }
+      ],
+      "apps/anthropic/src/index.ts": [
+        {
+          "marker": "weather",
+          "line": 12
+        }
+      ],
+      "apps/anthropic/src/contex.ts": [
+        {
+          "marker": "AGENTS.md",
+          "line": 16
+        },
+        {
+          "marker": "None",
+          "line": 16
+        },
+        {
+          "marker": "top_level_files",
+          "line": 24
+        }
+      ],
+      "apps/anthropic/src/tools.ts": [
+        {
+          "marker": "list_files",
+          "line": 8
+        },
+        {
+          "marker": "read_file",
+          "line": 22
+        }
+      ],
+      "apps/anthropic/src/agent.ts": [
+        {
+          "marker": "process.argv",
+          "line": 7
+        },
+        {
+          "marker": "20",
+          "line": 37
+        },
+        {
+          "marker": "aicredits",
+          "line": 16
+        },
+        {
+          "marker": "claude-haiku-5-5",
+          "line": 20
+        },
+        {
+          "marker": "4096",
+          "line": 44
+        },
+        {
+          "marker": "content: results",
+          "line": 112
+        }
+      ],
+      "apps/loop/package.json": [
+        {
+          "marker": "src/agent.ts",
+          "line": 8
+        }
+      ],
+      "apps/loop/src/index.ts": [
+        {
+          "marker": "weather",
+          "line": 7
+        }
+      ],
+      "apps/loop/src/contex.ts": [
+        {
+          "marker": "AGENTS.md",
+          "line": 16
+        },
+        {
+          "marker": "None",
+          "line": 16
+        },
+        {
+          "marker": "top_level_files",
+          "line": 24
+        }
+      ],
+      "apps/loop/src/tools.ts": [
+        {
+          "marker": "list_files",
+          "line": 7
+        },
+        {
+          "marker": "read_file",
+          "line": 23
+        }
+      ],
+      "apps/loop/src/agent.ts": [
+        {
+          "marker": "process.argv",
+          "line": 7
+        },
+        {
+          "marker": "20",
+          "line": 26
+        },
+        {
+          "marker": "gemini-3.8-flash",
+          "line": 15
+        },
+        {
+          "marker": "store : false",
+          "line": 27
+        },
+        {
+          "marker": "function_result",
+          "line": 70
+        }
+      ]
+    }
+  },
+  "architecture-workspaces": {
+    "requirements": [
+      "root package.json uses Bun workspaces apps/* and packages/*",
+      "web Next.js plus loop Google and anthropic agent apps, shared ui, typescript-config and eslint-config",
+      "root scripts call turbo, turbo.json build depends on ^build with .next outputs and cache/dev exclusions, dev persistent uncached",
+      "web depends on @repo/ui and imports its button in app/page.tsx",
+      "web tsconfig and eslint.config.js use nextjs.json and next-js",
+      "ui tsconfig and eslint.config.mjs use react-library.json and react-internal"
+    ],
+    "sources": {
+      "package.json": [
+        {
+          "marker": "apps/*",
+          "line": 26
+        },
+        {
+          "marker": "packages/*",
+          "line": 27
+        },
+        {
+          "marker": "turbo run build",
+          "line": 5
+        },
+        {
+          "marker": "turbo run dev",
+          "line": 6
+        },
+        {
+          "marker": "bun",
+          "line": 21
+        }
+      ],
+      "turbo.json": [
+        {
+          "marker": "^build",
+          "line": 6
+        },
+        {
+          "marker": "!.next/cache",
+          "line": 8
+        },
+        {
+          "marker": "!.next/dev",
+          "line": 8
+        },
+        {
+          "marker": "\"cache\": false",
+          "line": 17
+        },
+        {
+          "marker": "\"persistent\": true",
+          "line": 18
+        }
+      ],
+      "apps/web/package.json": [
+        {
+          "marker": "@repo/ui",
+          "line": 14
+        },
+        {
+          "marker": "next",
+          "line": 7
+        }
+      ],
+      "apps/web/app/page.tsx": [
+        {
+          "marker": "@repo/ui/button",
+          "line": 2
+        }
+      ],
+      "apps/web/tsconfig.json": [
+        {
+          "marker": "nextjs.json",
+          "line": 2
+        }
+      ],
+      "apps/web/eslint.config.js": [
+        {
+          "marker": "next-js",
+          "line": 1
+        }
+      ],
+      "packages/ui/tsconfig.json": [
+        {
+          "marker": "react-library.json",
+          "line": 2
+        }
+      ],
+      "packages/ui/eslint.config.mjs": [
+        {
+          "marker": "react-internal",
+          "line": 1
+        }
+      ],
+      "apps/anthropic/package.json": [
+        {
+          "marker": "@anthropic-ai/sdk",
+          "line": 20
+        }
+      ],
+      "apps/loop/package.json": [
+        {
+          "marker": "@google/genai",
+          "line": 19
+        }
+      ]
+    }
+  },
+  "absent-redis": {
+    "requirements": [
+      "no Redis client, key or TTL",
+      "src/agent.ts maintains messages in memory and writes turn request JSON to local logs"
+    ],
+    "sources": {
+      "apps/anthropic/src/agent.ts": [
+        {
+          "marker": "messages.push",
+          "line": 55
+        },
+        {
+          "marker": "logs/turn-",
+          "line": 48
+        },
+        {
+          "marker": "JSON.stringify(req",
+          "line": 49
+        }
+      ]
+    }
+  },
+  "cut-lock": {
+    "requirements": [
+      "yocto-queue@0.1.0",
+      "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+    ],
+    "sources": {
+      "bun.lock": [
+        {
+          "marker": "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+          "line": 672
+        },
+        {
+          "marker": "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==",
+          "line": 672
+        }
+      ]
+    }
+  }
+}

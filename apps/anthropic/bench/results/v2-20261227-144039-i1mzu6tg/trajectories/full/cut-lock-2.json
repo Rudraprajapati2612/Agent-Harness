@@ -1,0 +1,379 @@
+{
+  "task": "cut-lock",
+  "rep": 2,
+  "mode": "C",
+  "blind": "8d55267a",
+  "seconds": 6.243154421999861,
+  "stop": "end_turn",
+  "requests": 3,
+  "calls": 2,
+  "input": 10457,
+  "output": 1054,
+  "tokens": 11511,
+  "peak": 4282,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 10457,
+  "inr": 0.16884313028167203,
+  "toolErrors": 0,
+  "invalid": 0,
+  "modelMs": 5998.0651210000005,
+  "finalMs": 2772.305318,
+  "firstToolMs": 1061.518924,
+  "indexMs": 19.169382000000013,
+  "prepMs": 7.982699999999966,
+  "toolMs": 5.226735999999846,
+  "ttft": null,
+  "finalTranscriptEst": 2390,
+  "finalChars": 672,
+  "empty": false,
+  "flags": [],
+  "answer": "The standalone `yocto-queue` entry in the root `bun.lock` packages map is:\n\n- **Resolved version:** `yocto-queue@0.1.0`\n- **Integrity:** `sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==`\n\nThe full entry, from the read of `bun.lock` at offset 66900, is:\n`\"yocto-queue\": [\"yocto-queue@0.1.0\", \"\", {}, \"sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==\"]`\n\nThe search excerpts cut the integrity string short, so I used the read output for the full value. The other `yocto-queue` match is the `p-limit` dependency line (`\"yocto-queue\": \"^0.1.0\"`), which is not the standalone entry.",
+  "prompt": "In the root bun.lock packages map, what exact resolved version and full integrity string appear in the standalone yocto-queue entry? Report only what you can verify.",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 2667,
+      "uncached": 2667,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 77,
+      "inr": 0.03276589518787201,
+      "ms": 1025.677099,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 1,
+        "prepared": 2025,
+        "rawPrepared": 2025,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 65,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 2667,
+        "error": -642,
+        "growth": null,
+        "utilization": 0.07533482142857142,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 3.339357000000007
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "tool_use",
+      "input": 3508,
+      "uncached": 3508,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 362,
+      "inr": 0.05709339141844801,
+      "ms": 2200.0827040000004,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 2,
+        "prepared": 2533,
+        "rawPrepared": 2533,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 582,
+        "toolResults": 443,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 3508,
+        "error": -975,
+        "growth": 508,
+        "utilization": 0.09423363095238095,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.3217409999999745
+      }
+    },
+    {
+      "turn": 3,
+      "stop": "end_turn",
+      "input": 4282,
+      "uncached": 4282,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 615,
+      "inr": 0.07898384367535201,
+      "ms": 2772.305318,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 3,
+        "prepared": 3508,
+        "rawPrepared": 3508,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 1556,
+        "toolResults": 686,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 4282,
+        "error": -774,
+        "growth": 975,
+        "utilization": 0.1305059523809524,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.3216019999999844
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "search_content",
+      "args": {
+        "query": "yocto-queue",
+        "path": "bun.lock"
+      },
+      "id": "toolu_01GXw8G8gwM9boq2xm8tyNqP",
+      "ms": 3.7344289999998637,
+      "resultBytes": 1008,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "bun.lock",
+          "start": 56592,
+          "endExclusive": 56783,
+          "lines": [
+            584,
+            586
+          ],
+          "markers": []
+        },
+        {
+          "path": "bun.lock",
+          "start": 66899,
+          "endExclusive": 67090,
+          "lines": [
+            670,
+            672
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\""
+          ]
+        },
+        {
+          "path": "bun.lock",
+          "start": 66915,
+          "endExclusive": 67106,
+          "lines": [
+            670,
+            672
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\""
+          ]
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 2,
+      "name": "read_file",
+      "args": {
+        "path": "bun.lock",
+        "offset": 66900,
+        "limit": 400
+      },
+      "id": "toolu_01X5G54ewTuWSrYLmZrqegHb",
+      "ms": 1.4923069999999825,
+      "resultBytes": 562,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "bun.lock",
+          "start": 66900,
+          "endExclusive": 67300,
+          "lines": [
+            670,
+            676
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+            "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+          ]
+        }
+      ],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": {
+      "turn": 2,
+      "call": 2
+    },
+    "extraCallsAfterCompleteTurn": 0,
+    "indexed": [
+      "AGENTS.md",
+      "README.md",
+      "apps/anthropic/AGENTS.md",
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/anthropic/tsconfig.json",
+      "apps/loop/AGENTS.md",
+      "apps/loop/README.md",
+      "apps/loop/package.json",
+      "apps/loop/src/agent.ts",
+      "apps/loop/src/contex.ts",
+      "apps/loop/src/index.ts",
+      "apps/loop/src/tools.ts",
+      "apps/loop/tsconfig.json",
+      "apps/web/README.md",
+      "apps/web/app/globals.css",
+      "apps/web/app/layout.tsx",
+      "apps/web/app/page.module.css",
+      "apps/web/app/page.tsx",
+      "apps/web/eslint.config.js",
+      "apps/web/next.config.js",
+      "apps/web/package.json",
+      "apps/web/public/file-text.svg",
+      "apps/web/public/globe.svg",
+      "apps/web/public/next.svg",
+      "apps/web/public/turborepo-dark.svg",
+      "apps/web/public/turborepo-light.svg",
+      "apps/web/public/vercel.svg",
+      "apps/web/public/window.svg",
+      "apps/web/tsconfig.json",
+      "bun.lock",
+      "package.json",
+      "packages/eslint-config/README.md",
+      "packages/eslint-config/base.js",
+      "packages/eslint-config/next.js",
+      "packages/eslint-config/package.json",
+      "packages/eslint-config/react-internal.js",
+      "packages/typescript-config/base.json",
+      "packages/typescript-config/nextjs.json",
+      "packages/typescript-config/package.json",
+      "packages/typescript-config/react-library.json",
+      "packages/ui/eslint.config.mjs",
+      "packages/ui/package.json",
+      "packages/ui/src/button.tsx",
+      "packages/ui/src/card.tsx",
+      "packages/ui/src/code.tsx",
+      "packages/ui/tsconfig.json",
+      "turbo.json"
+    ],
+    "opened": [
+      "bun.lock"
+    ],
+    "relevantOpened": [
+      "bun.lock"
+    ],
+    "otherOpened": [],
+    "retrieved": [
+      "bun.lock"
+    ],
+    "relevant": [
+      "bun.lock"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "candidateRecall6": 1.0,
+    "candidates": [
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ]
+    ],
+    "callsBeforeEvidence": 0,
+    "approxFirstEvidenceMs": 1065.2533529999998,
+    "missing": {},
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "search_content": 1,
+      "read_file": 1
+    }
+  },
+  "memory": {
+    "observations": 2,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "correct",
+  "claims": [],
+  "review": "All required facts covered"
+}

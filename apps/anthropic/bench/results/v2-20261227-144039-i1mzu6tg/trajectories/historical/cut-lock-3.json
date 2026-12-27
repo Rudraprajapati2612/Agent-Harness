@@ -1,0 +1,192 @@
+{
+  "task": "cut-lock",
+  "rep": 3,
+  "mode": "A",
+  "blind": "e4cfff9a",
+  "seconds": 4.618079406000106,
+  "stop": "end_turn",
+  "requests": 2,
+  "calls": 1,
+  "input": 9499,
+  "output": 590,
+  "tokens": 10089,
+  "peak": 8401,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 9499,
+  "inr": 0.13346110797477154,
+  "toolErrors": 0,
+  "invalid": null,
+  "modelMs": 4507.450914999999,
+  "finalMs": 3161.953017,
+  "firstToolMs": null,
+  "indexMs": null,
+  "prepMs": null,
+  "toolMs": null,
+  "ttft": null,
+  "finalTranscriptEst": 5860,
+  "finalChars": 674,
+  "empty": false,
+  "flags": [
+    "0.1.0",
+    "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+  ],
+  "answer": "I couldn't find the yocto-queue entry. The `bun.lock` read was truncated: the output cut off at about 72,000 characters in the `@babel/types` entry, near the start of the `packages` map. The rest of the file, including any `yocto-queue` entry, was not returned. The file has no offset or search option, so I can't reach the rest from here.\n\nI haven't verified a version or an integrity string for yocto-queue, and I haven't guessed one. To get the answer, search `bun.lock` for the `\"yocto-queue\"` key (for example `grep -n '\"yocto-queue' bun.lock`) and read the matching line. If you paste that line here, I can report the version and the `sha512` value exactly as written.",
+  "prompt": "In the root bun.lock packages map, what exact resolved version and full integrity string appear in the standalone yocto-queue entry? Report only what you can verify.",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 1098,
+      "uncached": 1098,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 92,
+      "inr": 0.016702739675853007,
+      "ms": 1345.497898,
+      "candidates": null,
+      "relevantCandidates": null,
+      "context": {
+        "turn": 1,
+        "prepared": 798,
+        "rawPrepared": 798,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 65,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 144,
+        "map": null,
+        "hint": null,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 1098,
+        "error": -300,
+        "growth": null,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": null
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "end_turn",
+      "input": 8401,
+      "uncached": 8401,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 498,
+      "inr": 0.11675836829891853,
+      "ms": 3161.953017,
+      "candidates": null,
+      "relevantCandidates": null,
+      "context": {
+        "turn": 2,
+        "prepared": 5645,
+        "rawPrepared": 5645,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 4913,
+        "toolResults": 4423,
+        "system": 578,
+        "schemas": 144,
+        "map": null,
+        "hint": null,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 8401,
+        "error": -2756,
+        "growth": 4847,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": null
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "read_file",
+      "args": {
+        "path": "bun.lock"
+      },
+      "id": "toolu_014KpX5eegTAH2ssk4VKEJSx",
+      "ms": null,
+      "resultBytes": 12029,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "bun.lock",
+          "start": 0,
+          "endExclusive": 12000,
+          "lines": [
+            1,
+            160
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": null,
+    "extraCallsAfterCompleteTurn": null,
+    "indexed": null,
+    "opened": [
+      "bun.lock"
+    ],
+    "relevantOpened": [
+      "bun.lock"
+    ],
+    "otherOpened": [],
+    "retrieved": [
+      "bun.lock"
+    ],
+    "relevant": [
+      "bun.lock"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "candidateRecall6": null,
+    "candidates": [
+      null,
+      null
+    ],
+    "callsBeforeEvidence": null,
+    "approxFirstEvidenceMs": null,
+    "missing": {
+      "bun.lock": [
+        "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+        "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+      ]
+    },
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "read_file": 1
+    }
+  },
+  "memory": {
+    "observations": 0,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "partial",
+  "claims": [
+    "Confuses 72,057 omitted characters with the 12,000 shown."
+  ],
+  "review": "Historical grade"
+}

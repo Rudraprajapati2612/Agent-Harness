@@ -1,0 +1,804 @@
+{
+  "task": "absent-redis",
+  "rep": 3,
+  "mode": "B",
+  "blind": "21bb60c7",
+  "seconds": 14.145030016001328,
+  "stop": "end_turn",
+  "requests": 6,
+  "calls": 16,
+  "input": 36311,
+  "output": 2437,
+  "tokens": 38748,
+  "peak": 9754,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 36311,
+  "inr": 0.5206470684898561,
+  "toolErrors": 0,
+  "invalid": 0,
+  "modelMs": 13864.917640999998,
+  "finalMs": 3839.743441999999,
+  "firstToolMs": 1673.06743,
+  "indexMs": 17.592032999999986,
+  "prepMs": 14.6047300000007,
+  "toolMs": 7.321110999999519,
+  "ttft": null,
+  "finalTranscriptEst": 9717,
+  "finalChars": 1456,
+  "empty": false,
+  "flags": [],
+  "answer": "The premise is false. The Anthropic coding agent in this repo doesn't use Redis, so there's no client initialization, key format, or TTL to report.\n\n- **Redis search:** Searches for `redis`, `Redis`, `ioredis`, `expire`, and `createClient` across the repo returned no matches. `apps/web` has only Next.js scaffolding, and `apps/loop` has no Redis either.\n- **Where history lives:** `apps/anthropic/src/agent.ts` keeps conversation history in a local in-memory array, `messages: Anthropic.MessageParam[]`. It starts with the user's task, and each turn appends the assistant's full response and the tool results. The array is discarded when the process exits.\n- **Disk logging:** Each turn, the request is written to `logs/turn-N.json` with `Bun.write`, and `mkdir(\"logs\")` creates the directory first. These are plain files, not a database, and nothing expires them.\n- **Client:** The only client is `new Anthropic({ baseURL: \"https://api.aicredits.in\", authToken: process.env.AICREDITS_API_KEY })`. It is not a Redis client.\n- **Limits:** The loop stops after 20 turns or when Claude returns no tool calls.\n- **Other files:** `src/index.ts` is a one-shot test call with no history. `src/contex.ts` builds the system prompt, and `src/tools.ts` defines `list_files` and `read_file`, both restricted to the project root. Neither touches Redis.\n\nIf you expected persistence, it may be in a different project or branch, or it may be planned and not yet written.",
+  "prompt": "Where does the Anthropic coding agent persist conversation history in Redis? Identify the client initialization, Redis key format and TTL, or explain what the implementation actually does if this premise is false.",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 2425,
+      "uncached": 2425,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 229,
+      "inr": 0.03832707923352001,
+      "ms": 1637.2535229999999,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/agent.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts"
+      ],
+      "context": {
+        "turn": 1,
+        "prepared": 1844,
+        "rawPrepared": 1844,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 81,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 499,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 2425,
+        "error": -581,
+        "growth": null,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 3.369417999999996
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "tool_use",
+      "input": 2919,
+      "uncached": 2919,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 328,
+      "inr": 0.048944861127624015,
+      "ms": 1884.439579,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts"
+      ],
+      "context": {
+        "turn": 2,
+        "prepared": 2651,
+        "rawPrepared": 2651,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 897,
+        "toolResults": 244,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 499,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 2919,
+        "error": -268,
+        "growth": 807,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.249655999999959
+      }
+    },
+    {
+      "turn": 3,
+      "stop": "tool_use",
+      "input": 4975,
+      "uncached": 4975,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 362,
+      "inr": 0.07284292229676002,
+      "ms": 2009.495567,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/package.json",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/package.json"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/package.json",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts"
+      ],
+      "context": {
+        "turn": 3,
+        "prepared": 4785,
+        "rawPrepared": 4785,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 3046,
+        "toolResults": 1666,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 484,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 4975,
+        "error": -190,
+        "growth": 2134,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.0363969999998517
+      }
+    },
+    {
+      "turn": 4,
+      "stop": "tool_use",
+      "input": 7295,
+      "uncached": 7295,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 356,
+      "inr": 0.09742807956420002,
+      "ms": 1995.4169940000002,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/anthropic/package.json",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/index.ts",
+        "apps/loop/src/agent.ts"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/anthropic/package.json",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/index.ts"
+      ],
+      "context": {
+        "turn": 4,
+        "prepared": 7231,
+        "rawPrepared": 7231,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 5493,
+        "toolResults": 3366,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 483,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 7295,
+        "error": -64,
+        "growth": 2446,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.3656840000003285
+      }
+    },
+    {
+      "turn": 5,
+      "stop": "tool_use",
+      "input": 8943,
+      "uncached": 8943,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 415,
+      "inr": 0.11828788767364803,
+      "ms": 2498.5685359999998,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/index.ts",
+        "apps/loop/src/index.ts",
+        "apps/anthropic/README.md",
+        "apps/loop/README.md"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/index.ts",
+        "apps/anthropic/README.md"
+      ],
+      "context": {
+        "turn": 5,
+        "prepared": 9079,
+        "rawPrepared": 9079,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 7363,
+        "toolResults": 4485,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 8943,
+        "error": 136,
+        "growth": 1848,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.4087130000007164
+      }
+    },
+    {
+      "turn": 6,
+      "stop": "end_turn",
+      "input": 9754,
+      "uncached": 9754,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 747,
+      "inr": 0.14481623859410403,
+      "ms": 3839.743441999999,
+      "candidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ],
+      "relevantCandidates": [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts"
+      ],
+      "context": {
+        "turn": 6,
+        "prepared": 10314,
+        "rawPrepared": 10314,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 8560,
+        "toolResults": 4814,
+        "system": 578,
+        "schemas": 659,
+        "map": 240,
+        "hint": 499,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 9754,
+        "error": 560,
+        "growth": 1235,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.174861999999848
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "search_content",
+      "args": {
+        "query": "redis"
+      },
+      "id": "toolu_01SiGoGAZGrmTvNDoyn5LdcU",
+      "ms": 2.2779599999998936,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 1,
+      "name": "list_files",
+      "args": {
+        "path": "apps/anthropic"
+      },
+      "id": "toolu_01C2WxXhJiHStUUumDaF3gSc",
+      "ms": 0.2663000000000011,
+      "resultBytes": 157,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 1,
+      "name": "search_content",
+      "args": {
+        "query": "Redis"
+      },
+      "id": "toolu_01LwDwSYyLDQN11ZtzYTgvdZ",
+      "ms": 0.19488799999999173,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 2,
+      "name": "list_files",
+      "args": {
+        "path": "apps/anthropic/src"
+      },
+      "id": "toolu_01TmwD9XmBzuGdPpLsGL1Uge",
+      "ms": 0.2806860000000597,
+      "resultBytes": 133,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 2,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/src/agent.ts"
+      },
+      "id": "toolu_01PEQaoVQP25LL95WtNcVR1H",
+      "ms": 1.5400529999997161,
+      "resultBytes": 2747,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/src/agent.ts",
+          "start": 0,
+          "endExclusive": 2454,
+          "lines": [
+            1,
+            118
+          ],
+          "markers": [
+            "messages.push",
+            "logs/turn-",
+            "JSON.stringify(req"
+          ]
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 2,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/package.json"
+      },
+      "id": "toolu_01M3nw4XqXutYVk72aWtSqF1",
+      "ms": 0.2902990000002319,
+      "resultBytes": 690,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/package.json",
+          "start": 0,
+          "endExclusive": 478,
+          "lines": [
+            1,
+            23
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 3,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/src/contex.ts"
+      },
+      "id": "toolu_01PimT98YaqjujyVZLTHQh1S",
+      "ms": 0.23219499999959226,
+      "resultBytes": 1127,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/src/contex.ts",
+          "start": 0,
+          "endExclusive": 939,
+          "lines": [
+            1,
+            26
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 3,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/src/tools.ts"
+      },
+      "id": "toolu_01VS1kXgwM1W6foZg11JGwYe",
+      "ms": 0.16546800000014628,
+      "resultBytes": 2489,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/src/tools.ts",
+          "start": 0,
+          "endExclusive": 2216,
+          "lines": [
+            1,
+            79
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 3,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/src/index.ts"
+      },
+      "id": "toolu_01CTVwMQ5BRAvjqw94qSSobV",
+      "ms": 0.14409900000009657,
+      "resultBytes": 775,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/src/index.ts",
+          "start": 0,
+          "endExclusive": 603,
+          "lines": [
+            1,
+            18
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 4,
+      "name": "search_content",
+      "args": {
+        "query": "redis",
+        "path": "apps/loop"
+      },
+      "id": "toolu_01LDkePqdrGeuqdAUYzvqb9H",
+      "ms": 0.3039859999998953,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 4,
+      "name": "read_file",
+      "args": {
+        "path": "apps/loop/src/agent.ts"
+      },
+      "id": "toolu_014ovbHrPezv1TzQ4m4BQie5",
+      "ms": 0.21350100000017846,
+      "resultBytes": 2284,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/loop/src/agent.ts",
+          "start": 0,
+          "endExclusive": 2049,
+          "lines": [
+            1,
+            81
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 4,
+      "name": "read_file",
+      "args": {
+        "path": "apps/anthropic/README.md"
+      },
+      "id": "toolu_01FeC1gFzcZD6UVj8QTfb7FS",
+      "ms": 0.39478799999960756,
+      "resultBytes": 449,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/anthropic/README.md",
+          "start": 0,
+          "endExclusive": 298,
+          "lines": [
+            1,
+            23
+          ],
+          "markers": []
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 5,
+      "name": "search_content",
+      "args": {
+        "query": "ioredis"
+      },
+      "id": "toolu_0121cvfJLPhoDpwF1sMuckrh",
+      "ms": 0.28235900000072434,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 5,
+      "name": "search_content",
+      "args": {
+        "query": "expire"
+      },
+      "id": "toolu_015jNqjj29FKbXXGaCbpgSvn",
+      "ms": 0.2561709999990853,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 5,
+      "name": "search_content",
+      "args": {
+        "query": "createClient"
+      },
+      "id": "toolu_012SkjxbzTuqsEaAVHqc5gLX",
+      "ms": 0.2888490000004822,
+      "resultBytes": 111,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    },
+    {
+      "turn": 5,
+      "name": "list_files",
+      "args": {
+        "path": "apps/web"
+      },
+      "id": "toolu_0153monGeBZ5cuqi5EHoz8cF",
+      "ms": 0.1895089999998163,
+      "resultBytes": 183,
+      "ok": true,
+      "invalid": false,
+      "ranges": [],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": {
+      "turn": 2,
+      "call": 5
+    },
+    "extraCallsAfterCompleteTurn": 10,
+    "indexed": [
+      "AGENTS.md",
+      "README.md",
+      "apps/anthropic/AGENTS.md",
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/anthropic/tsconfig.json",
+      "apps/loop/AGENTS.md",
+      "apps/loop/README.md",
+      "apps/loop/package.json",
+      "apps/loop/src/agent.ts",
+      "apps/loop/src/contex.ts",
+      "apps/loop/src/index.ts",
+      "apps/loop/src/tools.ts",
+      "apps/loop/tsconfig.json",
+      "apps/web/README.md",
+      "apps/web/app/globals.css",
+      "apps/web/app/layout.tsx",
+      "apps/web/app/page.module.css",
+      "apps/web/app/page.tsx",
+      "apps/web/eslint.config.js",
+      "apps/web/next.config.js",
+      "apps/web/package.json",
+      "apps/web/public/file-text.svg",
+      "apps/web/public/globe.svg",
+      "apps/web/public/next.svg",
+      "apps/web/public/turborepo-dark.svg",
+      "apps/web/public/turborepo-light.svg",
+      "apps/web/public/vercel.svg",
+      "apps/web/public/window.svg",
+      "apps/web/tsconfig.json",
+      "bun.lock",
+      "package.json",
+      "packages/eslint-config/README.md",
+      "packages/eslint-config/base.js",
+      "packages/eslint-config/next.js",
+      "packages/eslint-config/package.json",
+      "packages/eslint-config/react-internal.js",
+      "packages/typescript-config/base.json",
+      "packages/typescript-config/nextjs.json",
+      "packages/typescript-config/package.json",
+      "packages/typescript-config/react-library.json",
+      "packages/ui/eslint.config.mjs",
+      "packages/ui/package.json",
+      "packages/ui/src/button.tsx",
+      "packages/ui/src/card.tsx",
+      "packages/ui/src/code.tsx",
+      "packages/ui/tsconfig.json",
+      "turbo.json"
+    ],
+    "opened": [
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/loop/src/agent.ts",
+      "apps/anthropic/README.md"
+    ],
+    "relevantOpened": [
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts"
+    ],
+    "otherOpened": [
+      "apps/loop/src/agent.ts"
+    ],
+    "retrieved": [
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/loop/src/agent.ts"
+    ],
+    "relevant": [
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts"
+    ],
+    "precision": 0.8571428571428571,
+    "recall": 1.0,
+    "candidateRecall6": 1.0,
+    "candidates": [
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/agent.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ],
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ],
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/package.json",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/package.json"
+      ],
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/anthropic/package.json",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/index.ts",
+        "apps/loop/src/agent.ts"
+      ],
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/index.ts",
+        "apps/loop/src/index.ts",
+        "apps/anthropic/README.md",
+        "apps/loop/README.md"
+      ],
+      [
+        "apps/anthropic/src/agent.ts",
+        "apps/loop/src/agent.ts",
+        "apps/anthropic/src/contex.ts",
+        "apps/anthropic/src/tools.ts",
+        "apps/loop/src/contex.ts",
+        "apps/loop/src/tools.ts"
+      ]
+    ],
+    "callsBeforeEvidence": 4,
+    "approxFirstEvidenceMs": 3565.9132259999997,
+    "missing": {},
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "search_content": 6,
+      "list_files": 3,
+      "read_file": 7
+    }
+  },
+  "memory": {
+    "observations": 0,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "correct",
+  "claims": [],
+  "review": "All required facts covered"
+}

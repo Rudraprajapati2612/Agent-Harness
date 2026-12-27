@@ -1,0 +1,83 @@
+{
+  "A": {
+    "indexed": null,
+    "schema": 144,
+    "system": 578,
+    "map": null,
+    "initialInput": 1100.5,
+    "repeatedToolResultEst": 212744,
+    "hintEst": null,
+    "rawPrepared": 392196,
+    "prepared": 392196,
+    "removed": 0,
+    "catalogEstimateINR": 6.5772371609028,
+    "observations": 0,
+    "updates": 0,
+    "reads": 0,
+    "injectedNotes": 0,
+    "numWithEvidence": 18,
+    "otherOpened": 60,
+    "capped": [
+      "A-architecture-agents-1",
+      "A-architecture-workspaces-1",
+      "A-architecture-workspaces-2",
+      "A-architecture-workspaces-3"
+    ],
+    "totalModelShare": 0.9939368259656997,
+    "finalModelShare": 0.5322088343623268,
+    "inputPerMillion": 10.720628803500002
+  },
+  "B": {
+    "indexed": 52,
+    "schema": 659,
+    "system": 578,
+    "map": 240,
+    "initialInput": 2385.875,
+    "repeatedToolResultEst": 233814,
+    "hintEst": 42362,
+    "rawPrepared": 508754,
+    "prepared": 508754,
+    "removed": 0,
+    "catalogEstimateINR": 8.42384696464584,
+    "observations": 0,
+    "updates": 0,
+    "reads": 0,
+    "injectedNotes": 0,
+    "numWithEvidence": 24,
+    "otherOpened": 34,
+    "capped": [
+      "B-architecture-agents-1",
+      "B-architecture-workspaces-1",
+      "B-architecture-agents-3"
+    ],
+    "totalModelShare": 0.9789029519149053,
+    "finalModelShare": 0.5674624938223652,
+    "inputPerMillion": 10.735876536000003
+  },
+  "C": {
+    "indexed": 52,
+    "schema": 894,
+    "system": 578,
+    "map": 240,
+    "initialInput": 2700.875,
+    "repeatedToolResultEst": 285096,
+    "hintEst": 45593,
+    "rawPrepared": 630850,
+    "prepared": 630850,
+    "removed": 0,
+    "catalogEstimateINR": 9.782725897358398,
+    "observations": 255,
+    "updates": 0,
+    "reads": 0,
+    "injectedNotes": 0,
+    "numWithEvidence": 24,
+    "otherOpened": 25,
+    "capped": [
+      "C-architecture-workspaces-2",
+      "C-architecture-workspaces-3"
+    ],
+    "totalModelShare": 0.9802647942796094,
+    "finalModelShare": 0.5598193128313285,
+    "inputPerMillion": 10.735876536000005
+  }
+}

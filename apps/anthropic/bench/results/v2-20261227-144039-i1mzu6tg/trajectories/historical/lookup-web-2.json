@@ -1,0 +1,188 @@
+{
+  "task": "lookup-web",
+  "rep": 2,
+  "mode": "A",
+  "blind": "6f7644bd",
+  "seconds": 2.4337503669994476,
+  "stop": "end_turn",
+  "requests": 2,
+  "calls": 1,
+  "input": 2515,
+  "output": 115,
+  "tokens": 2630,
+  "peak": 1442,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 2515,
+  "inr": 0.03312674300281501,
+  "toolErrors": 0,
+  "invalid": null,
+  "modelMs": 2366.4959609999996,
+  "finalMs": 1099.767635,
+  "firstToolMs": null,
+  "indexMs": null,
+  "prepMs": null,
+  "toolMs": null,
+  "ttft": null,
+  "finalTranscriptEst": 456,
+  "finalChars": 148,
+  "empty": false,
+  "flags": [],
+  "answer": "These are the exact script values from `apps/web/package.json`:\n\n- **dev**: `next dev --port 3000`\n- **check-types**: `next typegen && tsc --noEmit`",
+  "prompt": "In apps/web/package.json, what are the exact dev and check-types scripts?",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 1073,
+      "uncached": 1073,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 54,
+      "inr": 0.014397804483100504,
+      "ms": 1266.728326,
+      "candidates": null,
+      "relevantCandidates": null,
+      "context": {
+        "turn": 1,
+        "prepared": 767,
+        "rawPrepared": 767,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 35,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 144,
+        "map": null,
+        "hint": null,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 1073,
+        "error": -306,
+        "growth": null,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": null
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "end_turn",
+      "input": 1442,
+      "uncached": 1442,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 61,
+      "inr": 0.018728938519714505,
+      "ms": 1099.767635,
+      "candidates": null,
+      "relevantCandidates": null,
+      "context": {
+        "turn": 2,
+        "prepared": 1119,
+        "rawPrepared": 1119,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 386,
+        "toolResults": 283,
+        "system": 578,
+        "schemas": 144,
+        "map": null,
+        "hint": null,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 1442,
+        "error": -323,
+        "growth": 352,
+        "utilization": null,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": null
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "read_file",
+      "args": {
+        "path": "apps/web/package.json"
+      },
+      "id": "toolu_01XSAxAGLBMHoi6DakJEU8Mf",
+      "ms": null,
+      "resultBytes": 636,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/web/package.json",
+          "start": 0,
+          "endExclusive": 636,
+          "lines": [
+            1,
+            28
+          ],
+          "markers": [
+            "next dev --port 3000",
+            "next typegen && tsc --noEmit"
+          ]
+        }
+      ],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": {
+      "turn": 1,
+      "call": 1
+    },
+    "extraCallsAfterCompleteTurn": 0,
+    "indexed": null,
+    "opened": [
+      "apps/web/package.json"
+    ],
+    "relevantOpened": [
+      "apps/web/package.json"
+    ],
+    "otherOpened": [],
+    "retrieved": [
+      "apps/web/package.json"
+    ],
+    "relevant": [
+      "apps/web/package.json"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "candidateRecall6": null,
+    "candidates": [
+      null,
+      null
+    ],
+    "callsBeforeEvidence": 0,
+    "approxFirstEvidenceMs": null,
+    "missing": {},
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "read_file": 1
+    }
+  },
+  "memory": {
+    "observations": 0,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "correct",
+  "claims": [],
+  "review": "Historical grade"
+}

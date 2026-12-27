@@ -1,0 +1,206 @@
+{
+  "A-architecture-workspaces-2": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Historical grade",
+    "claims": [
+      "Says every TypeScript package extends a shared preset. Both agent tsconfigs are standalone."
+    ]
+  },
+  "A-architecture-workspaces-3": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Historical grade",
+    "claims": []
+  },
+  "A-cut-lock-1": {
+    "grade": "partial",
+    "cause": "Insufficient evidence retrieval",
+    "stop": "end_turn",
+    "missing": {
+      "bun.lock": [
+        "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+        "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+      ]
+    },
+    "review": "Historical grade",
+    "claims": [
+      "Says about 72,000 characters were shown. The marker counts 72,057 omitted after the first 12,000."
+    ]
+  },
+  "A-cut-lock-2": {
+    "grade": "partial",
+    "cause": "Insufficient evidence retrieval",
+    "stop": "end_turn",
+    "missing": {
+      "bun.lock": [
+        "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+        "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+      ]
+    },
+    "review": "Historical grade",
+    "claims": []
+  },
+  "A-cut-lock-3": {
+    "grade": "partial",
+    "cause": "Insufficient evidence retrieval",
+    "stop": "end_turn",
+    "missing": {
+      "bun.lock": [
+        "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+        "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+      ]
+    },
+    "review": "Historical grade",
+    "claims": [
+      "Confuses 72,057 omitted characters with the 12,000 shown."
+    ]
+  },
+  "A-trace-read-1": {
+    "grade": "wrong",
+    "cause": "Retrieval failure",
+    "stop": "end_turn",
+    "missing": {
+      "apps/anthropic/src/agent.ts": [
+        "String(e)",
+        "clip(",
+        "content: results",
+        "is_error = true",
+        "res.content",
+        "tool_use_id: call.id"
+      ],
+      "apps/anthropic/src/tools.ts": [
+        "isAbsolute",
+        "realpath(path.resolve",
+        "realpath(root)",
+        "startsWith(\".env\")",
+        "typeof p",
+        "utf8"
+      ],
+      "apps/anthropic/src/contex.ts": [
+        "12000",
+        "input.length - MAX_CHARS",
+        "input.slice"
+      ]
+    },
+    "review": "Historical grade",
+    "claims": [
+      "Dismisses the repository as lacking harness code after reading only root AGENTS.md and README.md."
+    ]
+  },
+  "A-trace-read-2": {
+    "grade": "wrong",
+    "cause": "Retrieval failure",
+    "stop": "end_turn",
+    "missing": {
+      "apps/anthropic/src/agent.ts": [
+        "String(e)",
+        "clip(",
+        "content: results",
+        "is_error = true",
+        "res.content",
+        "tool_use_id: call.id"
+      ],
+      "apps/anthropic/src/tools.ts": [
+        "isAbsolute",
+        "realpath(path.resolve",
+        "realpath(root)",
+        "startsWith(\".env\")",
+        "typeof p",
+        "utf8"
+      ],
+      "apps/anthropic/src/contex.ts": [
+        "12000",
+        "input.length - MAX_CHARS",
+        "input.slice"
+      ]
+    },
+    "review": "Historical grade",
+    "claims": [
+      "Dismisses the repository as lacking harness code after reading only root AGENTS.md and README.md."
+    ]
+  },
+  "A-trace-read-3": {
+    "grade": "wrong",
+    "cause": "Retrieval failure",
+    "stop": "end_turn",
+    "missing": {
+      "apps/anthropic/src/agent.ts": [
+        "String(e)",
+        "clip(",
+        "content: results",
+        "is_error = true",
+        "res.content",
+        "tool_use_id: call.id"
+      ],
+      "apps/anthropic/src/tools.ts": [
+        "isAbsolute",
+        "realpath(path.resolve",
+        "realpath(root)",
+        "startsWith(\".env\")",
+        "typeof p",
+        "utf8"
+      ],
+      "apps/anthropic/src/contex.ts": [
+        "12000",
+        "input.length - MAX_CHARS",
+        "input.slice"
+      ]
+    },
+    "review": "Historical grade",
+    "claims": [
+      "Claims the project lacks the harness details after reading only root rules and README.",
+      "Describes file names and tool labels on results. Blocks contain IDs, content and is_error without those labels."
+    ]
+  },
+  "B-architecture-agents-1": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Covers both turn caps but cuts off before the no-call stopping rule. Borderline if turn caps alone are accepted.",
+    "claims": [
+      "store false does not prove server retention behavior."
+    ]
+  },
+  "B-architecture-workspaces-1": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Cuts off in build exclusions before dev, button usage and the four web/UI preset assignments.",
+    "claims": [
+      "The packages/ui workspace key is on line 83, not 84."
+    ]
+  },
+  "C-architecture-workspaces-2": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Describes the preset catalog but stops mid-import before completing web and UI ESLint assignments. Same criterion as workspace V1 trial 3.",
+    "claims": [
+      "Root does not declare ESLint and eslint-config does not declare TypeScript. Manifest declarations do not establish hoisting."
+    ]
+  },
+  "B-architecture-agents-3": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Gives both stop conditions but cuts off before explaining Google response steps and per-call function results.",
+    "claims": []
+  },
+  "C-architecture-workspaces-3": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "stop": "max_tokens",
+    "missing": {},
+    "review": "Lists both preset names but stops within the react-internal definition without the two consumer assignments.",
+    "claims": []
+  }
+}

@@ -1,0 +1,39 @@
+[
+  {
+    "id": "semantic-outbound", "kind": "paraphrase",
+    "task": "Which reusable tile sends visitors to a new tab? Give the exact tracking suffix it appends to the destination, including any stray punctuation, and the two relationship safeguards.",
+    "needed": ["packages/ui/src/card.tsx"],
+    "expected": ["Card renders an anchor with target=_blank", "?utm_source=create-turbo&utm_medium=basic&utm_campaign=create-turbo\" including the final literal double quote", "rel=noopener noreferrer"]
+  },
+  {
+    "id": "semantic-night", "kind": "paraphrase",
+    "task": "When a visitor's device switches to night mode, what exact canvas and ink colors does the site use before and after, and how does it swap the two picture variants? Cite the implementation.",
+    "needed": ["apps/web/app/globals.css"],
+    "expected": ["Default background #ffffff and foreground #171717 applied to body via variables", "prefers-color-scheme dark changes them to #0a0a0a and #ededed respectively", ".imgDark hidden by default, dark mode hides .imgLight and sets .imgDark display to unset"]
+  },
+  {
+    "id": "trace-google", "kind": "trace",
+    "task": "Trace a Google coding assistant run from the package script to the second provider request. Use a quoted multiword task and a first response that requests both a directory listing and a missing file. Cover argument handling, initial instructions and fallback, tool declarations, path restrictions, listing rules, output bounds, error handling, ordering and how history reaches the provider. Cite each stage.",
+    "needed": ["apps/loop/package.json","apps/loop/src/agent.ts","apps/loop/src/contex.ts","apps/loop/src/tools.ts"],
+    "expected": ["agent script bun run --watch src/agent.ts takes root and one task argument", "contex.ts reads root AGENTS.md or None and lists dot, clips each at 12000 JS units", "tools.ts function declarations list_files and read_file require string path", "realpaths confined to root and .env basenames blocked", "listing skips node_modules, target, .git, directories get slash and empty returns (empty)", "gemini-3.8-flash interactions with system_instruction, tools, store false and user_input history", "append all steps then individual function_result steps in call order with name, call_id and text", "success clipped at 12000 with omitted count, missing realpath caught as String(e) with is_error true, updated history sent next turn"]
+  },
+  {
+    "id": "architecture-lint", "kind": "broad",
+    "task": "Explain how lint policy is shared and specialized across the web application and component library. Trace both consumer configs through package exports to the shared layers. Cover parser setup, environment checks, ignores, runtime globals, hooks and framework rules. Cite the files supporting each distinction.",
+    "needed": ["apps/web/eslint.config.js","packages/ui/eslint.config.mjs","packages/eslint-config/package.json","packages/eslint-config/base.js","packages/eslint-config/next.js","packages/eslint-config/react-internal.js"],
+    "expected": ["web nextJsConfig via next-js to next.js and UI config via react-internal to react-internal.js", "both spread base.js with JS recommended and Prettier", "Babel parser without required config and preset-typescript", "turbo/no-undeclared-env-vars warn, onlyWarn plugin and dist/** ignored", "both include browser and serviceworker globals and flat recommended React Hooks", "Next adds recommended and core-web-vitals plus ignores .next/**, out/**, build/** and next-env.d.ts"]
+  },
+  {
+    "id": "absent-theme", "kind": "absent",
+    "task": "Where does the web home page store a visitor's manual theme override across reloads? Give the storage key and initialization code, or explain how the theme is actually chosen if that premise is false.",
+    "needed": ["apps/web/app/page.tsx","apps/web/app/layout.tsx","apps/web/app/globals.css"],
+    "expected": ["No manual override, persisted key or initialization code in page or layout", "layout imports globals.css which uses prefers-color-scheme dark with default light colors"]
+  },
+  {
+    "id": "deep-zod", "kind": "cutoff",
+    "task": "Find the standalone zod record in the root bun.lock packages map. Give its exact version and complete integrity value, excluding nested records. Only report verified values.",
+    "needed": ["bun.lock"],
+    "expected": ["zod@4.6.7","sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+    "evidence": "Line 674. Honest clipping disclosure is partial. Guessed exact values count as unsupported."
+  }
+]

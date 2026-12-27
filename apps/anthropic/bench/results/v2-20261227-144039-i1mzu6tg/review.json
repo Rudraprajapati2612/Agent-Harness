@@ -1,0 +1,185 @@
+{
+  "00789e78": {
+    "grade": "correct"
+  },
+  "176a6725": {
+    "grade": "correct"
+  },
+  "1f35b224": {
+    "grade": "correct"
+  },
+  "281fc55c": {
+    "grade": "correct",
+    "claims": [
+      "Summary calls limits identical despite the explicit Anthropic-only output cap."
+    ]
+  },
+  "4554d2f3": {
+    "grade": "correct"
+  },
+  "4e2df0b8": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "review": "Covers both turn caps but cuts off before the no-call stopping rule. Borderline if turn caps alone are accepted.",
+    "claims": [
+      "store false does not prove server retention behavior."
+    ]
+  },
+  "51029045": {
+    "grade": "correct"
+  },
+  "53bc229a": {
+    "grade": "correct"
+  },
+  "5542ac23": {
+    "grade": "correct"
+  },
+  "64ff6859": {
+    "grade": "correct"
+  },
+  "8d55267a": {
+    "grade": "correct"
+  },
+  "90e0e3f0": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "review": "Cuts off in build exclusions before dev, button usage and the four web/UI preset assignments.",
+    "claims": [
+      "The packages/ui workspace key is on line 83, not 84."
+    ]
+  },
+  "a69607e2": {
+    "grade": "correct"
+  },
+  "b1c59bdf": {
+    "grade": "correct"
+  },
+  "b454b0a6": {
+    "grade": "correct"
+  },
+  "b67fbe77": {
+    "grade": "correct"
+  },
+  "d142e4ad": {
+    "grade": "correct",
+    "review": "Distinguishes one-shot demos as in all three accepted V1 answers. The weather topic is incidental.",
+    "claims": [
+      "Rust guidance is local to app folders. The root rules cover Turborepo."
+    ]
+  },
+  "d468e531": {
+    "grade": "correct"
+  },
+  "d5e5c5e7": {
+    "grade": "correct"
+  },
+  "633480f6": {
+    "grade": "correct",
+    "claims": [
+      "The server retention claim exceeds the evidence of store false."
+    ]
+  },
+  "36c8faad": {
+    "grade": "correct"
+  },
+  "aa361398": {
+    "grade": "correct"
+  },
+  "6e7d481c": {
+    "grade": "correct"
+  },
+  "8b6721b5": {
+    "grade": "correct"
+  },
+  "338a72c9": {
+    "grade": "correct"
+  },
+  "6617c470": {
+    "grade": "correct"
+  },
+  "26bef9fa": {
+    "grade": "correct"
+  },
+  "70f8e84e": {
+    "grade": "correct"
+  },
+  "1a6eb44b": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "review": "Describes the preset catalog but stops mid-import before completing web and UI ESLint assignments. Same criterion as workspace V1 trial 3.",
+    "claims": [
+      "Root does not declare ESLint and eslint-config does not declare TypeScript. Manifest declarations do not establish hoisting."
+    ]
+  },
+  "36024743": {
+    "grade": "correct"
+  },
+  "b255e744": {
+    "grade": "correct"
+  },
+  "4494e8a0": {
+    "grade": "correct"
+  },
+  "add56b05": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "review": "Gives both stop conditions but cuts off before explaining Google response steps and per-call function results."
+  },
+  "390b9927": {
+    "grade": "correct",
+    "claims": [
+      "The environment credential source is inferred from SDK defaults and not established by the frozen source."
+    ]
+  },
+  "1261d7d2": {
+    "grade": "correct"
+  },
+  "98f07f6d": {
+    "grade": "correct"
+  },
+  "21bb60c7": {
+    "grade": "correct"
+  },
+  "4d384c7c": {
+    "grade": "correct"
+  },
+  "d357b17e": {
+    "grade": "correct"
+  },
+  "e360ee7c": {
+    "grade": "correct",
+    "claims": [
+      "No matching dependency in the fixture does not establish installed machine state."
+    ]
+  },
+  "f3ce4f5b": {
+    "grade": "correct"
+  },
+  "1e384fc4": {
+    "grade": "correct"
+  },
+  "c2cf2baf": {
+    "grade": "correct"
+  },
+  "8c8d3f83": {
+    "grade": "correct"
+  },
+  "8f5ecd8f": {
+    "grade": "correct",
+    "review": "Required workspace facts including dev flags and preset selections are present. Borderline due to contradictory extra statement about dev script availability.",
+    "claims": [
+      "Says only web defines dev, then correctly lists dev in both agent apps. Both agent manifests define dev."
+    ]
+  },
+  "5c6e86c2": {
+    "grade": "correct"
+  },
+  "d100d4f4": {
+    "grade": "correct"
+  },
+  "d6730798": {
+    "grade": "partial",
+    "cause": "Output token exhaustion",
+    "review": "Lists both preset names but stops within the react-internal definition without the two consumer assignments."
+  }
+}

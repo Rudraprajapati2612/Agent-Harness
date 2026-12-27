@@ -1,0 +1,273 @@
+{
+  "task": "lookup-web",
+  "rep": 3,
+  "mode": "C",
+  "blind": "5c6e86c2",
+  "seconds": 2.7017635659994994,
+  "stop": "end_turn",
+  "requests": 2,
+  "calls": 1,
+  "input": 5794,
+  "output": 213,
+  "tokens": 6007,
+  "peak": 3166,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 5794,
+  "inr": 0.07363737716042403,
+  "toolErrors": 0,
+  "invalid": 0,
+  "modelMs": 2461.976595,
+  "finalMs": 1461.176066,
+  "firstToolMs": 1033.714843,
+  "indexMs": 15.96382300000002,
+  "prepMs": 4.050246999999871,
+  "toolMs": 1.51222800000005,
+  "ttft": null,
+  "finalTranscriptEst": 1035,
+  "finalChars": 128,
+  "empty": false,
+  "flags": [],
+  "answer": "The scripts in `apps/web/package.json` are:\n\n- **dev:** `next dev --port 3000`\n- **check-types:** `next typegen && tsc --noEmit`",
+  "prompt": "In apps/web/package.json, what are the exact dev and check-types scripts?",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 2628,
+      "uncached": 2628,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 54,
+      "inr": 0.031112570201328012,
+      "ms": 1000.8005290000001,
+      "candidates": [
+        "apps/web/package.json",
+        "apps/anthropic/package.json",
+        "apps/loop/package.json",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/eslint-config/package.json"
+      ],
+      "relevantCandidates": [
+        "apps/web/package.json"
+      ],
+      "context": {
+        "turn": 1,
+        "prepared": 1994,
+        "rawPrepared": 1994,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 35,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 2628,
+        "error": -634,
+        "growth": null,
+        "utilization": 0.07418154761904762,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.701404999999994
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "end_turn",
+      "input": 3166,
+      "uncached": 3166,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 159,
+      "inr": 0.042524806959096016,
+      "ms": 1461.176066,
+      "candidates": [
+        "apps/web/package.json",
+        "apps/anthropic/package.json",
+        "apps/loop/package.json",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/eslint-config/package.json"
+      ],
+      "relevantCandidates": [
+        "apps/web/package.json"
+      ],
+      "context": {
+        "turn": 2,
+        "prepared": 2450,
+        "rawPrepared": 2450,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 499,
+        "toolResults": 396,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 3166,
+        "error": -716,
+        "growth": 456,
+        "utilization": 0.09114583333333333,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 1.3488419999998769
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "read_file",
+      "args": {
+        "path": "apps/web/package.json"
+      },
+      "id": "toolu_017pXEyhQ3PeWM3mduGFsCTD",
+      "ms": 1.51222800000005,
+      "resultBytes": 873,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "apps/web/package.json",
+          "start": 0,
+          "endExclusive": 636,
+          "lines": [
+            1,
+            28
+          ],
+          "markers": [
+            "next dev --port 3000",
+            "next typegen && tsc --noEmit"
+          ]
+        }
+      ],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": {
+      "turn": 1,
+      "call": 1
+    },
+    "extraCallsAfterCompleteTurn": 0,
+    "indexed": [
+      "AGENTS.md",
+      "README.md",
+      "apps/anthropic/AGENTS.md",
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/anthropic/tsconfig.json",
+      "apps/loop/AGENTS.md",
+      "apps/loop/README.md",
+      "apps/loop/package.json",
+      "apps/loop/src/agent.ts",
+      "apps/loop/src/contex.ts",
+      "apps/loop/src/index.ts",
+      "apps/loop/src/tools.ts",
+      "apps/loop/tsconfig.json",
+      "apps/web/README.md",
+      "apps/web/app/globals.css",
+      "apps/web/app/layout.tsx",
+      "apps/web/app/page.module.css",
+      "apps/web/app/page.tsx",
+      "apps/web/eslint.config.js",
+      "apps/web/next.config.js",
+      "apps/web/package.json",
+      "apps/web/public/file-text.svg",
+      "apps/web/public/globe.svg",
+      "apps/web/public/next.svg",
+      "apps/web/public/turborepo-dark.svg",
+      "apps/web/public/turborepo-light.svg",
+      "apps/web/public/vercel.svg",
+      "apps/web/public/window.svg",
+      "apps/web/tsconfig.json",
+      "bun.lock",
+      "package.json",
+      "packages/eslint-config/README.md",
+      "packages/eslint-config/base.js",
+      "packages/eslint-config/next.js",
+      "packages/eslint-config/package.json",
+      "packages/eslint-config/react-internal.js",
+      "packages/typescript-config/base.json",
+      "packages/typescript-config/nextjs.json",
+      "packages/typescript-config/package.json",
+      "packages/typescript-config/react-library.json",
+      "packages/ui/eslint.config.mjs",
+      "packages/ui/package.json",
+      "packages/ui/src/button.tsx",
+      "packages/ui/src/card.tsx",
+      "packages/ui/src/code.tsx",
+      "packages/ui/tsconfig.json",
+      "turbo.json"
+    ],
+    "opened": [
+      "apps/web/package.json"
+    ],
+    "relevantOpened": [
+      "apps/web/package.json"
+    ],
+    "otherOpened": [],
+    "retrieved": [
+      "apps/web/package.json"
+    ],
+    "relevant": [
+      "apps/web/package.json"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "candidateRecall6": 1.0,
+    "candidates": [
+      [
+        "apps/web/package.json",
+        "apps/anthropic/package.json",
+        "apps/loop/package.json",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/eslint-config/package.json"
+      ],
+      [
+        "apps/web/package.json",
+        "apps/anthropic/package.json",
+        "apps/loop/package.json",
+        "package.json",
+        "packages/ui/package.json",
+        "packages/eslint-config/package.json"
+      ]
+    ],
+    "callsBeforeEvidence": 0,
+    "approxFirstEvidenceMs": 1035.227071,
+    "missing": {},
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "read_file": 1
+    }
+  },
+  "memory": {
+    "observations": 1,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "correct",
+  "claims": [],
+  "review": "All required facts covered"
+}

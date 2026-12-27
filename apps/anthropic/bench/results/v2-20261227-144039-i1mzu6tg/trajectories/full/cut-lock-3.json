@@ -1,0 +1,379 @@
+{
+  "task": "cut-lock",
+  "rep": 3,
+  "mode": "C",
+  "blind": "8c8d3f83",
+  "seconds": 6.1664912100004585,
+  "stop": "end_turn",
+  "requests": 3,
+  "calls": 2,
+  "input": 10435,
+  "output": 878,
+  "tokens": 11313,
+  "peak": 4260,
+  "cacheRead": 0,
+  "cacheWrite": 0,
+  "uncached": 10435,
+  "inr": 0.15915936964620003,
+  "toolErrors": 0,
+  "invalid": 0,
+  "modelMs": 5919.3909380000005,
+  "finalMs": 2861.804011,
+  "firstToolMs": 1093.147154,
+  "indexMs": 17.401284000000004,
+  "prepMs": 8.583927000000187,
+  "toolMs": 5.971536000000015,
+  "ttft": null,
+  "finalTranscriptEst": 2263,
+  "finalChars": 423,
+  "empty": false,
+  "flags": [],
+  "answer": "The standalone `yocto-queue` entry in the root `bun.lock` packages map is:\n\n- **Resolved version:** `yocto-queue@0.1.0`\n- **Integrity:** `sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==`\n\nI confirmed this by reading the full entry in `bun.lock`. The initial search excerpts were truncated before the end of the hash. The entry has an empty registry field and no dependencies.",
+  "prompt": "In the root bun.lock packages map, what exact resolved version and full integrity string appear in the standalone yocto-queue entry? Report only what you can verify.",
+  "turns": [
+    {
+      "turn": 1,
+      "stop": "tool_use",
+      "input": 2667,
+      "uncached": 2667,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 77,
+      "inr": 0.03276589518787201,
+      "ms": 1057.8416730000001,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 1,
+        "prepared": 2025,
+        "rawPrepared": 2025,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 65,
+        "toolResults": 0,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 2667,
+        "error": -642,
+        "growth": null,
+        "utilization": 0.07533482142857142,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 3.8506590000000074
+      }
+    },
+    {
+      "turn": 2,
+      "stop": "tool_use",
+      "input": 3508,
+      "uncached": 3508,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 340,
+      "inr": 0.055912444999488005,
+      "ms": 1999.7452540000002,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 2,
+        "prepared": 2533,
+        "rawPrepared": 2533,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 582,
+        "toolResults": 443,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 3508,
+        "error": -975,
+        "growth": 508,
+        "utilization": 0.09423363095238095,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.5895680000000993
+      }
+    },
+    {
+      "turn": 3,
+      "stop": "end_turn",
+      "input": 4260,
+      "uncached": 4260,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 461,
+      "inr": 0.07048102945884002,
+      "ms": 2861.804011,
+      "candidates": [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      "relevantCandidates": [
+        "bun.lock"
+      ],
+      "context": {
+        "turn": 3,
+        "prepared": 3469,
+        "rawPrepared": 3469,
+        "removed": 0,
+        "reductionPct": 0.0,
+        "transcript": 1518,
+        "toolResults": 686,
+        "system": 578,
+        "schemas": 894,
+        "map": 240,
+        "hint": 461,
+        "notes": 0,
+        "injectedNotes": 0,
+        "providerInput": 4260,
+        "error": -791,
+        "growth": 936,
+        "utilization": 0.12905505952380952,
+        "pruned": 0,
+        "compacted": 0,
+        "placeholders": 0,
+        "prepMs": 2.1437000000000808
+      }
+    }
+  ],
+  "tools": [
+    {
+      "turn": 1,
+      "name": "search_content",
+      "args": {
+        "query": "yocto-queue",
+        "path": "bun.lock"
+      },
+      "id": "toolu_01TEij3q99E5Rhb2Acecf619",
+      "ms": 4.210888999999952,
+      "resultBytes": 1008,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "bun.lock",
+          "start": 56592,
+          "endExclusive": 56783,
+          "lines": [
+            584,
+            586
+          ],
+          "markers": []
+        },
+        {
+          "path": "bun.lock",
+          "start": 66899,
+          "endExclusive": 67090,
+          "lines": [
+            670,
+            672
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\""
+          ]
+        },
+        {
+          "path": "bun.lock",
+          "start": 66915,
+          "endExclusive": 67106,
+          "lines": [
+            670,
+            672
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\""
+          ]
+        }
+      ],
+      "paths": []
+    },
+    {
+      "turn": 2,
+      "name": "read_file",
+      "args": {
+        "path": "bun.lock",
+        "offset": 66900,
+        "limit": 400
+      },
+      "id": "toolu_01AMoMqGVj3sc9TCbHieUseQ",
+      "ms": 1.7606470000000627,
+      "resultBytes": 562,
+      "ok": true,
+      "invalid": false,
+      "ranges": [
+        {
+          "path": "bun.lock",
+          "start": 66900,
+          "endExclusive": 67300,
+          "lines": [
+            670,
+            676
+          ],
+          "markers": [
+            "\"yocto-queue\": [\"yocto-queue@0.1.0\"",
+            "sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q=="
+          ]
+        }
+      ],
+      "paths": []
+    }
+  ],
+  "retrieval": {
+    "completeAt": {
+      "turn": 2,
+      "call": 2
+    },
+    "extraCallsAfterCompleteTurn": 0,
+    "indexed": [
+      "AGENTS.md",
+      "README.md",
+      "apps/anthropic/AGENTS.md",
+      "apps/anthropic/README.md",
+      "apps/anthropic/package.json",
+      "apps/anthropic/src/agent.ts",
+      "apps/anthropic/src/contex.ts",
+      "apps/anthropic/src/index.ts",
+      "apps/anthropic/src/tools.ts",
+      "apps/anthropic/tsconfig.json",
+      "apps/loop/AGENTS.md",
+      "apps/loop/README.md",
+      "apps/loop/package.json",
+      "apps/loop/src/agent.ts",
+      "apps/loop/src/contex.ts",
+      "apps/loop/src/index.ts",
+      "apps/loop/src/tools.ts",
+      "apps/loop/tsconfig.json",
+      "apps/web/README.md",
+      "apps/web/app/globals.css",
+      "apps/web/app/layout.tsx",
+      "apps/web/app/page.module.css",
+      "apps/web/app/page.tsx",
+      "apps/web/eslint.config.js",
+      "apps/web/next.config.js",
+      "apps/web/package.json",
+      "apps/web/public/file-text.svg",
+      "apps/web/public/globe.svg",
+      "apps/web/public/next.svg",
+      "apps/web/public/turborepo-dark.svg",
+      "apps/web/public/turborepo-light.svg",
+      "apps/web/public/vercel.svg",
+      "apps/web/public/window.svg",
+      "apps/web/tsconfig.json",
+      "bun.lock",
+      "package.json",
+      "packages/eslint-config/README.md",
+      "packages/eslint-config/base.js",
+      "packages/eslint-config/next.js",
+      "packages/eslint-config/package.json",
+      "packages/eslint-config/react-internal.js",
+      "packages/typescript-config/base.json",
+      "packages/typescript-config/nextjs.json",
+      "packages/typescript-config/package.json",
+      "packages/typescript-config/react-library.json",
+      "packages/ui/eslint.config.mjs",
+      "packages/ui/package.json",
+      "packages/ui/src/button.tsx",
+      "packages/ui/src/card.tsx",
+      "packages/ui/src/code.tsx",
+      "packages/ui/tsconfig.json",
+      "turbo.json"
+    ],
+    "opened": [
+      "bun.lock"
+    ],
+    "relevantOpened": [
+      "bun.lock"
+    ],
+    "otherOpened": [],
+    "retrieved": [
+      "bun.lock"
+    ],
+    "relevant": [
+      "bun.lock"
+    ],
+    "precision": 1.0,
+    "recall": 1.0,
+    "candidateRecall6": 1.0,
+    "candidates": [
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ],
+      [
+        "bun.lock",
+        "apps/web/app/layout.tsx",
+        "AGENTS.md",
+        "packages/eslint-config/package.json",
+        "packages/ui/src/button.tsx",
+        "README.md"
+      ]
+    ],
+    "callsBeforeEvidence": 0,
+    "approxFirstEvidenceMs": 1097.358043,
+    "missing": {},
+    "repeatedRanges": 0,
+    "repeatedSearches": 0,
+    "repeatedLists": 0,
+    "repeatedFailures": 0,
+    "tools": {
+      "search_content": 1,
+      "read_file": 1
+    }
+  },
+  "memory": {
+    "observations": 2,
+    "notes": [],
+    "evidenceIDs": [],
+    "valid": 0,
+    "duplicateNotes": 0,
+    "explicitFinalReferences": 0,
+    "updates": 0,
+    "reads": 0
+  },
+  "grade": "correct",
+  "claims": [],
+  "review": "All required facts covered"
+}
