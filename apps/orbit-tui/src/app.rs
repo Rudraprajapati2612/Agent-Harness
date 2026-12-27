@@ -1,5 +1,6 @@
+use crate::clipboard::{Action, Copies};
 use crate::{conversation::Conversation, diff::Diff, editor::Editor, protocol::*, theme::*};
-use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M, MouseEventKind};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -33,7 +34,7 @@ pub struct Permission {
     pub visible: Option<Instant>,
     pub sent: bool,
 }
-pub const COMMANDS: [(&str, &str); 12] = [
+pub const COMMANDS: [(&str, &str); 14] = [
     ("/help", "Keyboard shortcuts"),
     ("/model", "Show selected model"),
     ("/mode", "Change execution mode"),
@@ -45,11 +46,49 @@ pub const COMMANDS: [(&str, &str); 12] = [
     ("/diff", "Review file changes"),
     ("/resume", "Resume previous session"),
     ("/clear", "Clear visible conversation"),
+    ("/copy", "Copy response · error · code · diff"),
+    ("/mouse", "Toggle mouse capture · F6"),
     ("/exit", "Exit Orbit"),
 ];
 
 #[derive(Default)]
+pub struct ViewScroll {
+    pub offset: usize,
+    pub limit: usize,
+}
+impl ViewScroll {
+    pub fn layout(&mut self, len: usize, height: usize) {
+        self.limit = len.saturating_sub(height);
+        self.offset = self.offset.min(self.limit)
+    }
+    fn move_by(&mut self, delta: isize) {
+        self.offset = self.offset.saturating_add_signed(delta).min(self.limit);
+    }
+}
+pub struct Mouse {
+    pub capture: bool,
+    pub speed: isize,
+}
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            capture: true,
+            speed: 3,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct App {
+    pub mouse: Mouse,
+    pub hide_scrollbar: bool,
+    pub stats_scroll: ViewScroll,
+    pub help_scroll: ViewScroll,
+    pub notes_scroll: ViewScroll,
+    pub permission_scroll: ViewScroll,
+    pub menu_height: usize,
+    pub copies: Copies,
+    pub clipboard: Option<Action>,
     pub view: View,
     pub execution: Execution,
     pub permission: Option<Permission>,
@@ -93,6 +132,7 @@ impl App {
         self.permission = None;
         self.queue.clear();
         self.chat.finish();
+        self.copies.error = msg.into();
         self.banner = msg.into();
         self.view = View::Main;
     }
@@ -106,6 +146,7 @@ impl App {
             self.queue.push_back(text);
             return;
         }
+        self.copies.start(&text);
         self.request += 1;
         self.started = Some(Instant::now());
         self.execution = Execution::Working;
@@ -126,6 +167,7 @@ impl App {
             return;
         }
         match p.event {
+            Event::Diagnostics { .. } => {}
             Event::Ready {
                 model,
                 mode,
@@ -139,12 +181,14 @@ impl App {
                 self.recent = 0
             }
             Event::History { messages } => {
+                self.copies = Copies::default();
                 self.chat = Conversation::default();
                 self.started = Some(Instant::now());
                 for (i, m) in messages.into_iter().enumerate() {
                     if m.user {
                         self.chat.user(m.text)
                     } else {
+                        self.copies.completed(&m.text);
                         self.chat.delta(i.to_string(), m.text)
                     }
                 }
@@ -154,9 +198,17 @@ impl App {
             Event::Usage { usage } => self.usage = usage,
             Event::Memory { notes } => self.notes = notes.into_iter().map(|v| clean(&v)).collect(),
             Event::Diff { files } => self.diff.load(files),
-            Event::Delta { message, text } => self.chat.delta(message, text),
+            Event::Delta { message, text } => {
+                self.copies.delta(&message, &text);
+                self.chat.delta(message, text)
+            }
             Event::Tool { call, op, target } => self.chat.tool(call, op, target),
-            Event::Result { call, ok, detail } => self.chat.result(&call, ok, detail),
+            Event::Result { call, ok, detail } => {
+                if !ok {
+                    self.copies.error = clean(&detail)
+                }
+                self.chat.result(&call, ok, detail)
+            }
             Event::Permission {
                 permission,
                 command,
@@ -167,6 +219,7 @@ impl App {
                     self.cancel();
                     return;
                 }
+                self.permission_scroll = ViewScroll::default();
                 self.permission = Some(Permission {
                     token: permission,
                     command: clean(&command),
@@ -188,17 +241,24 @@ impl App {
                     self.permission = None
                 }
             }
-            Event::Error { text } if p.id.is_none() => self.banner = clean(&text),
+            Event::Error { text } if p.id.is_none() => {
+                self.copies.error = clean(&text);
+                self.banner = clean(&text)
+            }
             end => {
                 self.chat.finish();
                 self.permission = None;
                 match end {
-                    Event::Done { summary } => self.chat.notice(summary, SECOND),
+                    Event::Done { summary } => {
+                        self.copies.finish();
+                        self.chat.notice(summary, SECOND)
+                    }
                     Event::Cancelled => {
                         self.chat.notice("Cancelled".into(), WARN);
                         self.queue.clear()
                     }
                     Event::Error { text } => {
+                        self.copies.error = clean(&text);
                         self.chat.notice(text, FAIL);
                         self.queue.clear()
                     }
@@ -251,6 +311,20 @@ impl App {
     fn command(&mut self, name: &str) {
         self.menu.clear();
         match name {
+            "/copy" | "/copy error" | "/copy code" | "/copy diff" => {
+                let text = match name {
+                    "/copy error" => self.copies.error.clone(),
+                    "/copy code" => self.copies.code.clone(),
+                    "/copy diff" => self.diff.current_patch(),
+                    _ => self.copies.response.clone(),
+                };
+                if text.is_empty() {
+                    self.banner = "Nothing to copy yet".into()
+                } else {
+                    self.clipboard = Some(Action::Copy(text))
+                }
+            }
+            "/mouse" => self.toggle_mouse(),
             "/help" => self.view = View::Help,
             "/diff" => self.view = View::Diff,
             "/stats" | "/cost" | "/context" => self.view = View::Stats,
@@ -277,10 +351,100 @@ impl App {
             self.filter()
         }
     }
+    fn toggle_mouse(&mut self) {
+        self.mouse.capture = !self.mouse.capture;
+        self.banner = if self.mouse.capture {
+            "Mouse · application scrolling · F6 for native selection"
+        } else {
+            "Mouse · native selection · F6 for application scrolling"
+        }
+        .into()
+    }
+    pub fn wheel(&mut self, kind: MouseEventKind) {
+        if !self.mouse.capture {
+            return;
+        }
+        match kind {
+            MouseEventKind::ScrollUp => self.navigate(-self.mouse.speed),
+            MouseEventKind::ScrollDown => self.navigate(self.mouse.speed),
+            _ => {}
+        }
+    }
+    fn navigate(&mut self, delta: isize) {
+        if self.permission.is_some() {
+            self.permission_scroll.move_by(delta);
+            return;
+        }
+        match self.view {
+            View::Diff => self.diff.scroll(delta),
+            View::Stats => self.stats_scroll.move_by(delta),
+            View::Help => self.help_scroll.move_by(delta),
+            View::Memory => self.notes_scroll.move_by(delta),
+            View::Main if !self.menu.is_empty() => {
+                self.selected = self
+                    .selected
+                    .saturating_add_signed(delta)
+                    .min(self.menu.len() - 1);
+            }
+            View::Main if !self.welcome() || !self.edit.text.is_empty() => {
+                self.chat.scroll.move_by(delta)
+            }
+            View::History | View::Main => {
+                if !self.sessions.is_empty() {
+                    self.picking_recent = true;
+                    self.recent = self
+                        .recent
+                        .saturating_add_signed(delta)
+                        .min(self.sessions.len() - 1);
+                }
+            }
+        }
+    }
+
     pub fn key(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(M::CONTROL);
-        if ctrl && matches!(k.code, Char('c' | 'd')) {
+        if ctrl && k.modifiers.contains(M::SHIFT) {
+            return;
+        }
+        if k.modifiers == M::CONTROL && matches!(k.code, Char('c' | 'd')) {
             self.quit = true;
+            return;
+        }
+        if k.code == F(6) && k.modifiers.is_empty() {
+            self.toggle_mouse();
+            return;
+        }
+        let page = if self.view == View::Main && self.permission.is_none() && !self.menu.is_empty()
+        {
+            self.menu_height.max(1)
+        } else {
+            self.page.max(1)
+        } as isize;
+        let delta = match k.code {
+            PageUp => -page,
+            PageDown => page,
+            F(7) => -1,
+            F(8) => 1,
+            F(9) => isize::MIN,
+            F(10) => isize::MAX,
+            Home if ctrl => isize::MIN,
+            End if ctrl => isize::MAX,
+            Up if ctrl
+                || (self.permission.is_none()
+                    && matches!(self.view, View::Stats | View::Help | View::Memory)) =>
+            {
+                -1
+            }
+            Down if ctrl
+                || (self.permission.is_none()
+                    && matches!(self.view, View::Stats | View::Help | View::Memory)) =>
+            {
+                1
+            }
+            _ => 0,
+        };
+        if delta != 0 {
+            self.navigate(delta);
             return;
         }
         if let Some(p) = &mut self.permission {
@@ -312,6 +476,9 @@ impl App {
                         _ => Decision::Explain,
                     };
                     p.explain = decision == Decision::Explain;
+                    if p.explain {
+                        self.permission_scroll = ViewScroll::default();
+                    }
                     p.sent = !p.explain;
                     self.outgoing.push(Command::Decide {
                         id: self.request,
@@ -328,7 +495,7 @@ impl App {
             return;
         }
         if self.view == View::Diff {
-            self.diff.key(k.code, self.page);
+            self.diff.key(k.code);
             return;
         }
         let recent = self.view == View::History
@@ -398,19 +565,25 @@ impl App {
             }
         }
         match k.code {
+            Insert if k.modifiers == M::SHIFT => self.clipboard = Some(Action::Paste),
             Char('r') if ctrl => self.command("/resume"),
             Char('g') if ctrl => self.command("/diff"),
             BackTab => self.command("/mode"),
             Tab => self.chat.toggle(),
-            PageUp => self.chat.scroll(-(self.page as isize)),
-            PageDown => self.chat.scroll(self.page as isize),
-            Home if self.chat.top.is_some() => self.chat.top = Some(0),
-            End if self.chat.top.is_some() => self.chat.top = None,
+            Home | End
+                if self.edit.text.is_empty()
+                    && self.chat.scroll.mode == crate::conversation::ScrollMode::ReadingHistory =>
+            {
+                self.navigate(if k.code == Home {
+                    isize::MIN
+                } else {
+                    isize::MAX
+                })
+            }
             Esc if self.busy() => self.cancel(),
             Esc => {
                 self.edit.take(false);
                 self.picking_recent = false;
-                self.chat.top = None
             }
             Enter if k.modifiers.is_empty() => {
                 if self.edit.text.is_empty() && self.demo {
@@ -425,6 +598,7 @@ impl App {
                         return;
                     }
                     let value = self.edit.take(true);
+                    self.chat.scroll.follow();
                     self.submit(value)
                 }
             }

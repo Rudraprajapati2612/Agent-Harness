@@ -1,6 +1,8 @@
 mod agent;
 mod app;
 mod art;
+mod auth;
+mod clipboard;
 mod conversation;
 mod demo;
 mod diff;
@@ -10,15 +12,29 @@ mod theme;
 mod ui;
 use app::*;
 use crossterm::{cursor::Show, event::*, execute, terminal::*};
-use futures_util::{FutureExt, StreamExt};
+use futures_util::StreamExt;
 use protocol::{Command, clean};
 use ratatui::prelude::*;
 use std::{
     env,
     io::{self, stdout},
+    task::Poll::Ready,
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
+
+fn enable_wheel() -> io::Result<()> {
+    // Only request button/wheel reports and SGR coordinates. Crossterm's
+    // full capture also requests every pointer movement, including hover.
+    #[cfg(unix)]
+    {
+        execute!(stdout(), crossterm::style::Print("\x1b[?1000h\x1b[?1006h"))
+    }
+    #[cfg(not(unix))]
+    {
+        execute!(stdout(), EnableMouseCapture)
+    }
+}
 
 struct Guard;
 impl Drop for Guard {
@@ -49,8 +65,42 @@ async fn main() -> io::Result<()> {
     let mut a = App::default();
     let mut animate = true;
     let mut empty = false;
-    for arg in env::args().skip(1) {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["auth", "login"] => return auth::update(true),
+        ["auth", "logout"] => return auth::update(false),
+        ["auth", "status"] => return agent::diagnose(false).await,
+        ["doctor"] => return agent::diagnose(true).await,
+        _ => {}
+    }
+    let mut long = false;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--mouse" => a.mouse.capture = true,
+            "--no-mouse" => a.mouse.capture = false,
+            "--no-scrollbar" => a.hide_scrollbar = true,
+            "--scroll-rows" => {
+                a.mouse.speed = args
+                    .next()
+                    .and_then(|v| v.parse::<isize>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "--scroll-rows requires a positive integer",
+                        )
+                    })?;
+            }
+            "--scenario" if args.next().as_deref() == Some("long-conversation") => {
+                a.demo = true;
+                long = true;
+            }
             "--demo" => a.demo = true,
             "--no-animations" => animate = false,
             "--demo-empty" => {
@@ -62,7 +112,9 @@ async fn main() -> io::Result<()> {
                 return Ok(());
             }
             _ => {
-                println!("orbit [--demo | --demo-empty] [--no-animations] [--version]");
+                println!(
+                    "orbit [--demo | --demo-empty] [--no-animations] [--mouse | --no-mouse] [--scroll-rows N] [--no-scrollbar] [--version]\norbit --demo --scenario long-conversation\norbit auth login|status|logout\norbit doctor"
+                );
                 return Ok(());
             }
         }
@@ -74,6 +126,9 @@ async fn main() -> io::Result<()> {
     let demo = a.demo;
     let worker = if demo {
         demo::initialize(&mut a, empty);
+        if long {
+            demo::long_conversation(&mut a);
+        }
         tokio::spawn(async move {
             demo::run(rx, events).await;
             Ok(())
@@ -114,14 +169,22 @@ async fn main() -> io::Result<()> {
     }));
     enable_raw_mode()?;
     let guard = Guard;
-    execute!(
-        stdout(),
-        EnterAlternateScreen,
-        EnableBracketedPaste,
-        EnableMouseCapture
-    )?;
+    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+    let mut mouse = a.mouse.capture;
+    if mouse {
+        enable_wheel()?;
+    }
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-    let mut keys = EventStream::new().filter(|event|std::future::ready(!matches!(event,Ok(Event::Mouse(mouse)) if !matches!(mouse.kind,MouseEventKind::ScrollUp|MouseEventKind::ScrollDown))));
+    // Crossterm 0.28 keeps the first pending poll's waker until input arrives.
+    // Use poll! for both buffered reads below. now_or_never registers a no-op
+    // waker and can leave an idle UI asleep on the next key or wheel event.
+    let mut keys = EventStream::new()
+        .filter(|event| {
+            let ignore = matches!(event,Ok(Event::Mouse(mouse))
+            if !matches!(mouse.kind,MouseEventKind::ScrollUp|MouseEventKind::ScrollDown));
+            std::future::ready(!ignore)
+        })
+        .peekable();
     let start = Instant::now();
     let mut indexed = false;
     let mut git = false;
@@ -129,13 +192,24 @@ async fn main() -> io::Result<()> {
     tokio::pin!(signal);
     let mut worker = worker;
     let mut disconnected = false;
+    let mut clipboard = tokio::task::JoinSet::new();
     while !a.quit {
         // Drain already buffered input before exposing a fresh decision.
         if a.permission.as_ref().is_some_and(|p| p.visible.is_none()) {
-            while let Some(Some(Ok(event))) = keys.next().now_or_never() {
-                if let Event::Key(k) = event {
-                    a.key(k)
+            while let Ready(Some(Ok(event))) = futures_util::poll!(keys.next()) {
+                match event {
+                    Event::Key(k) if k.kind != KeyEventKind::Release => a.key(k),
+                    Event::Mouse(m) => a.wheel(m.kind),
+                    _ => {}
                 }
+            }
+        }
+        if mouse != a.mouse.capture {
+            mouse = a.mouse.capture;
+            if mouse {
+                enable_wheel()?;
+            } else {
+                execute!(stdout(), DisableMouseCapture)?;
             }
         }
         for cmd in a.outgoing.drain(..) {
@@ -143,6 +217,13 @@ async fn main() -> io::Result<()> {
         }
         if a.quit {
             break;
+        }
+        if let Some(action) = a.clipboard.take() {
+            if clipboard.is_empty() {
+                clipboard.spawn(clipboard::run(action));
+            } else {
+                a.banner = "Clipboard busy".into()
+            }
         }
         terminal.draw(|f| {
             ui::draw(
@@ -162,6 +243,11 @@ async fn main() -> io::Result<()> {
             a.view == View::Main && a.permission.is_none() && (a.busy() || animate && a.welcome());
         tokio::select! {
             _ = &mut signal => break,
+            Some(result)=clipboard.join_next(),if !clipboard.is_empty()=>match result{
+                Ok(clipboard::Outcome::Text(text))=>a.paste(&text),
+                Ok(clipboard::Outcome::Banner(msg))=>a.banner=msg.into(),
+                Err(_)=>a.banner="Clipboard unavailable".into(),
+            },
             _ = tokio::time::sleep(Duration::from_millis(if animate {90} else {1000})), if active => {},
             result = &mut metadata, if !git => {
                 git = true;
@@ -196,11 +282,18 @@ async fn main() -> io::Result<()> {
             key = keys.next() => match key {
                 Some(Ok(Event::Key(k))) if k.kind != KeyEventKind::Release => a.key(k),
                 Some(Ok(Event::Paste(t))) => a.paste(&t),
-                Some(Ok(Event::Mouse(m))) if a.permission.is_none() && a.view == View::Main => match m.kind {
-                    MouseEventKind::ScrollUp => a.chat.scroll(-3),
-                    MouseEventKind::ScrollDown => a.chat.scroll(3),
-                    _ => {}
-                },
+                Some(Ok(Event::Mouse(m))) => {
+                    a.wheel(m.kind);
+                    // Combine only consecutive wheel reports, yielding to the
+                    // worker after a bounded burst without consuming other input.
+                    for _ in 1..32 {
+                        let next = futures_util::poll!(std::pin::Pin::new(&mut keys).peek());
+                        if !matches!(next, Ready(Some(Ok(Event::Mouse(_))))) {
+                            break;
+                        }
+                        if let Some(Ok(Event::Mouse(m))) = keys.next().await { a.wheel(m.kind); }
+                    }
+                }
                 None | Some(Err(_)) => break,
                 _ => {}
             }

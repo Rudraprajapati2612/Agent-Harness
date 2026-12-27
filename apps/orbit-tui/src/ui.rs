@@ -318,7 +318,7 @@ fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
                 MUTED,
             )
         } else {
-            s(value.trim_end_matches('\n'), TEXT)
+            s(value.trim_end_matches('\n').replace('\t', "    "), TEXT)
         };
         rows.push(
             Line::from(vec![
@@ -420,6 +420,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         }
         f.set_cursor_position(((x + 2) as u16, (cy + end) as u16));
         let n = a.menu.len().min(7).min(end.saturating_sub(y));
+        a.menu_height = n;
         let start = (a.selected + 1).saturating_sub(n);
         end -= n;
         for (i, (name, d)) in a.menu.iter().skip(start).take(n).enumerate() {
@@ -437,14 +438,31 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         }
     }
     let room = end.saturating_sub(y);
-    a.page = room.saturating_sub(4).max(1);
+    a.page = room.saturating_sub(2).max(1);
     let spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(time * 11.) as usize % 10];
     let rows = if let Some(p) = &mut a.permission {
-        let panel = permission(p, &a.workspace, w);
+        let mut panel = permission(p, &a.workspace, w);
         if panel.len() > room {
-            p.visible = None;
-            vec![line("Resize to review full operation · Ctrl+D exits", WARN)]
+            // Keep the four choices and shortcuts visible. Approval requires
+            // reaching the end of the details, even after a resize.
+            let footer = panel.split_off(panel.len() - 6);
+            let height = room - footer.len();
+            a.page = height.saturating_sub(2).max(1);
+            a.permission_scroll.layout(panel.len(), height);
+            let start = a.permission_scroll.offset;
+            if start < a.permission_scroll.limit {
+                p.visible = None;
+            } else {
+                p.visible.get_or_insert_with(Instant::now);
+            }
+            let mut rows: Vec<_> = panel.into_iter().skip(start).take(height).collect();
+            rows.extend(footer);
+            if p.visible.is_none() {
+                rows[room - 1] = line("PgDn Review more · Esc Deny", WARN);
+            }
+            rows
         } else {
+            a.permission_scroll = ViewScroll::default();
             p.visible.get_or_insert_with(Instant::now);
             let mut rows = a.chat.rows(
                 w,
@@ -461,11 +479,37 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         match a.view {
             View::Main if welcome => welcome_rows(a, w, room, time),
             View::Main => {
-                let mut r = a.chat.rows(
-                    w,
-                    room.saturating_sub(if a.busy() { 2 } else { 0 }),
-                    spinner,
-                );
+                let height = room.saturating_sub(if a.busy() { 2 } else { 0 });
+                a.page = height.saturating_sub(2).max(1);
+                let mut r = a.chat.rows(w, height, spinner);
+                let scroll = &a.chat.scroll;
+                if scroll.offset < scroll.max_offset() && a.menu.is_empty() {
+                    // Use the existing prompt divider, never a conversation row.
+                    let mut hint = line(
+                        if scroll.unread {
+                            "  ↓ New output"
+                        } else {
+                            "  ↓ More below"
+                        },
+                        CYAN,
+                    );
+                    hint.push_span(s(" · Ctrl+End to follow ", MUTED));
+                    hint.push_span(s("─".repeat(w.saturating_sub(hint.width())), PROMPT));
+                    paint(f, end, hint);
+                }
+                if !a.hide_scrollbar && height > 0 && scroll.max_offset() > 0 {
+                    // The existing right margin keeps the text width constant.
+                    let thumb = (height * height / scroll.content).max(1);
+                    let travel = height - thumb;
+                    let start = (travel as u128 * scroll.offset as u128
+                        / scroll.max_offset() as u128) as usize;
+                    for i in 0..height {
+                        let on = (start..start + thumb).contains(&i);
+                        f.buffer_mut()[(area.width - 1, (y + i) as u16)]
+                            .set_symbol(if on { "┃" } else { "│" })
+                            .set_fg(if on { CYAN } else { BORDER });
+                    }
+                }
                 if a.busy() {
                     let tool = a.chat.active();
                     let label = if a.execution == Execution::Cancelling {
@@ -520,7 +564,9 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 "KEYBOARD SHORTCUTS",
                 "Enter Submit or queue · Alt+Enter / Ctrl+J New line",
                 "Ctrl+A/E Line start/end · Ctrl+W Delete word · Ctrl+U Clear to start",
-                "↑/↓ Move or history · Tab Expand tools · PgUp/PgDn Scroll · End Follow",
+                "↑/↓ Move or history · Tab Expand tools · PgUp/PgDn Scroll",
+                "Ctrl+↑/↓ or F7/F8 One row · Ctrl+Home/End or F9/F10 First/latest",
+                "F6 or /mouse Toggle wheel scrolling and native selection",
                 "Ctrl+R Sessions · Ctrl+G Diff · @ Files · ! Shell · / Commands",
                 "Esc Back or interrupt · Ctrl+D / Ctrl+C Exit",
             ]
@@ -530,7 +576,21 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
             View::Diff => a.diff.rows(w, room),
         }
     };
-    for (i, row) in rows.into_iter().take(room).enumerate() {
+    let scroll = match a.view {
+        View::Stats => Some(&mut a.stats_scroll),
+        View::Help => Some(&mut a.help_scroll),
+        View::Memory => Some(&mut a.notes_scroll),
+        View::Diff if !main => {
+            a.page = room.saturating_sub(4).max(1);
+            None
+        }
+        _ => None,
+    };
+    let start = scroll.filter(|_| !main).map_or(0, |scroll| {
+        scroll.layout(rows.len(), room);
+        scroll.offset
+    });
+    for (i, row) in rows.into_iter().skip(start).take(room).enumerate() {
         paint(f, i + y, row)
     }
 }

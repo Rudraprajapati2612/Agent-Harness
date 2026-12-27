@@ -45,6 +45,22 @@ pub fn sessions() -> Vec<Session> {
     })
     .collect()
 }
+const REVIEW: &str = "Check the remaining rate limiter fixtures and report each result.";
+pub fn long_conversation(a: &mut crate::app::App) {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    a.chat.user(PROMPT.into());
+    for i in 1..=40 {
+        let target = format!("tests/fixtures/gateway-{i:02}.ts");
+        a.chat.tool(target.clone(), "Read".into(), target.clone());
+        a.chat.result(&target, true, "0.01s".into());
+        a.chat.delta(i.to_string(),format!("**Fixture {i:02}** · `{target}`\n- Verify the shared Redis counter expires after the sliding window.\n```ts\nconst key = 'gateway:{i:02}';\nexpect(await redis.ttl(key)).toBeGreaterThan(0);\n```"));
+    }
+    a.diff
+        .load(serde_json::from_str(include_str!("demo.json")).unwrap());
+    a.paste(REVIEW);
+    a.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+}
+
 fn scenario(text: &str) -> Vec<(u64, Event)> {
     let mut steps = Vec::new();
     let stream = |id: &str, text: &str| {
@@ -61,10 +77,10 @@ fn scenario(text: &str) -> Vec<(u64, Event)> {
             .collect::<Vec<_>>()
     };
     steps.extend(stream("intro","I'll inspect the existing middleware, route registration and Redis configuration before making changes."));
-    if text == "long" {
+    if text == "long" || text == REVIEW {
         for i in 0..500 {
             steps.push((
-                12,
+                if text == REVIEW { 65 } else { 12 },
                 Delta {
                     message: "long".into(),
                     text: format!("Line {i} · Checking repository files and test coverage.\n"),

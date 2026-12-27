@@ -1,4 +1,7 @@
-use crate::protocol::clean;
+use crate::protocol::plain;
+fn width(g: &str) -> usize {
+    if g == "\t" { 4 } else { g.width() }
+}
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -27,7 +30,7 @@ impl Editor {
         std::mem::take(&mut self.text)
     }
     pub fn insert(&mut self, value: &str) {
-        let s = clean(value);
+        let s = plain(&value.replace("\r\n", "\n").replace('\r', "\n"));
         self.text.insert_str(self.pos, &s);
         self.pos += s.len();
         self.snap();
@@ -45,7 +48,7 @@ impl Editor {
         let mut starts = vec![0];
         let mut x = 0;
         for (i, g) in self.text.grapheme_indices(true) {
-            let n = g.width();
+            let n = width(g);
             if g == "\n" {
                 starts.push(i + 1);
                 x = 0;
@@ -62,7 +65,10 @@ impl Editor {
         }
         let y = starts.partition_point(|i| *i <= self.pos) - 1;
         Layout {
-            x: self.text[starts[y]..self.pos].width(),
+            x: self.text[starts[y]..self.pos]
+                .graphemes(true)
+                .map(width)
+                .sum(),
             y,
             starts,
         }
@@ -107,7 +113,7 @@ impl Editor {
                     self.pos = l.starts[y];
                     let mut col = 0;
                     for g in self.text[self.pos..].graphemes(true) {
-                        col += g.width();
+                        col += width(g);
                         if g == "\n" || col > l.x || col >= w {
                             break;
                         }

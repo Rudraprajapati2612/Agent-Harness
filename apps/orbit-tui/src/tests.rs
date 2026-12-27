@@ -234,7 +234,7 @@ fn scroll_queue_and_cancel() {
     );
     render(&mut a, 80, 24);
     key(&mut a, PageUp);
-    let top = a.chat.top.unwrap();
+    let top = a.chat.scroll.offset;
     event(
         &mut a,
         Event::Delta {
@@ -242,8 +242,8 @@ fn scroll_queue_and_cancel() {
             text: "two\n".repeat(80),
         },
     );
-    assert!(render(&mut a, 80, 24).1.contains("More below"));
-    assert_eq!(a.chat.top, Some(top));
+    assert!(render(&mut a, 80, 24).1.contains("New output"));
+    assert_eq!(a.chat.scroll.offset, top);
     a.paste("queued");
     key(&mut a, Enter);
     assert_eq!(a.queue.len(), 1);
@@ -376,4 +376,367 @@ fn large_diff_and_special_files() {
         key(&mut a, PageDown)
     }
     assert!(render(&mut a, 80, 24).1.contains("1700 + abc界"));
+}
+
+#[test]
+fn pasted_code_is_literal_and_permission_safe() {
+    let mut a = app();
+    let code = "\tfn 界() {\r\n    println!(\"👋\");\r}\r".repeat(4096);
+    a.paste(&code);
+    assert_eq!(a.edit.text, code.replace("\r\n", "\n").replace('\r', "\n"));
+    assert_eq!(a.edit.pos, a.edit.text.len());
+    assert!(a.outgoing.is_empty());
+    render(&mut a, 80, 24);
+    a.key(KeyEvent::new(Char('c'), M::CONTROL | M::SHIFT));
+    assert!(!a.quit);
+    key(&mut a, Esc);
+    a.paste("/exit\n1\n");
+    assert!(!a.quit && a.outgoing.is_empty());
+    key(&mut a, Esc);
+    key(&mut a, Enter);
+    ask(&mut a);
+    a.permission.as_mut().unwrap().visible = Some(Instant::now() - Duration::from_secs(1));
+    a.paste("1\r\n");
+    a.key(KeyEvent::new(Insert, M::SHIFT));
+    assert!(a.clipboard.is_none());
+    assert!(a.edit.text.is_empty());
+    assert_eq!(a.outgoing.len(), 1);
+}
+
+#[test]
+fn copy_uses_final_response_and_raw_patch() {
+    use crate::clipboard::Action;
+    fn copied(a: &mut App, name: &str) -> String {
+        a.paste(name);
+        key(a, Enter);
+        let Some(Action::Copy(s)) = a.clipboard.take() else {
+            panic!("missing copy action")
+        };
+        s
+    }
+    let mut a = app();
+    key(&mut a, Enter);
+    for (message, text) in [
+        ("a", "preliminary"),
+        ("b", "Answer\n```rust\n"),
+        ("b", "\tlet x = 42;\n```"),
+    ] {
+        event(
+            &mut a,
+            Event::Delta {
+                message: message.into(),
+                text: text.into(),
+            },
+        )
+    }
+    event(
+        &mut a,
+        Event::Diff {
+            files: serde_json::from_str(include_str!("demo.json")).unwrap(),
+        },
+    );
+    event(
+        &mut a,
+        Event::Done {
+            summary: "summary".into(),
+        },
+    );
+    key(&mut a, Enter);
+    event(
+        &mut a,
+        Event::Delta {
+            message: "c".into(),
+            text: "partial".into(),
+        },
+    );
+    event(
+        &mut a,
+        Event::Error {
+            text: "failed".into(),
+        },
+    );
+    assert_eq!(
+        copied(&mut a, "/copy"),
+        "Answer\n```rust\n\tlet x = 42;\n```"
+    );
+    assert_eq!(copied(&mut a, "/copy code"), "\tlet x = 42;\n");
+    assert_eq!(copied(&mut a, "/copy error"), "failed");
+    assert!(copied(&mut a, "/copy diff").contains("+++ b/src/middleware/rate-limit.ts"));
+}
+
+use crate::conversation::{Conversation, ScrollMode};
+use crossterm::event::MouseEventKind::{ScrollDown, ScrollUp};
+
+fn transcript(n: usize) -> App {
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta(
+        "a".into(),
+        (0..n)
+            .map(|i| format!("row {i}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    a
+}
+
+#[test]
+fn scroll_fits_and_boundaries() {
+    for n in [15, 16, 17] {
+        let mut a = transcript(n);
+        let (b, _) = render(&mut a, 80, 24);
+        assert_eq!(a.chat.scroll.height, 17);
+        assert_eq!(a.chat.scroll.content, n + 1);
+        assert_eq!(a.chat.scroll.offset, (n + 1).saturating_sub(17));
+        assert_eq!(b[(79, 2)].symbol() != " ", n == 17);
+        a.wheel(ScrollUp);
+        assert_eq!(a.chat.scroll.offset, 0);
+        assert_eq!(a.chat.scroll.mode == ScrollMode::ReadingHistory, n == 17);
+        a.wheel(ScrollDown);
+        assert_eq!(a.chat.scroll.mode, ScrollMode::FollowingLatest);
+    }
+}
+
+#[test]
+fn focused_prompt_wheel_pages_and_fixed_regions() {
+    for (w, h) in [(80, 24), (100, 30), (120, 40), (160, 50), (200, 55)] {
+        let mut a = transcript(300);
+        a.paste("draft");
+        let (_, before) = render(&mut a, w, h);
+        let end = a.chat.scroll.offset;
+        let page = h as usize - 9;
+        a.wheel(ScrollUp);
+        assert_eq!(a.chat.scroll.offset, end - 3);
+        a.wheel(ScrollDown);
+        key(&mut a, PageUp);
+        assert_eq!(a.chat.scroll.offset, end - page);
+        key(&mut a, PageDown);
+        assert_eq!(a.chat.scroll.mode, ScrollMode::FollowingLatest);
+        a.key(KeyEvent::new(Home, M::CONTROL));
+        let (buf, after) = render(&mut a, w, h);
+        assert_eq!(a.chat.scroll.offset, 0);
+        assert_eq!(buf[(w - 1, 2)].fg, CYAN);
+        assert!(after.contains("row 0 ") && after.contains(&format!("row {} ", page)));
+        for i in [0, 1, h - 4, h - 3, h - 2, h - 1] {
+            assert_eq!(
+                before.lines().nth(i as usize),
+                after.lines().nth(i as usize)
+            );
+        }
+        key(&mut a, F(8));
+        assert_eq!(a.chat.scroll.offset, 1);
+        a.key(KeyEvent::new(Up, M::CONTROL));
+        assert_eq!(a.chat.scroll.offset, 0);
+        a.key(KeyEvent::new(End, M::CONTROL));
+        assert_eq!(a.chat.scroll.offset, end);
+        assert_eq!(a.edit.text, "draft");
+        a.hide_scrollbar = true;
+        assert_eq!(render(&mut a, w, h).0[(w - 1, 2)].symbol(), " ");
+        assert_eq!(a.chat.scroll.offset, end);
+    }
+}
+
+#[test]
+fn streaming_follow_and_reading_with_prompt_relayout() {
+    let mut a = transcript(100);
+    a.execution = Execution::Working;
+    render(&mut a, 80, 24);
+    let end = a.chat.scroll.offset;
+    a.chat.delta("a".into(), "\nlatest".into());
+    assert!(render(&mut a, 80, 24).1.contains("latest"));
+    assert_eq!(a.chat.scroll.offset, end + 1);
+    key(&mut a, PageUp);
+    let top = a.chat.scroll.offset;
+    let before = render(&mut a, 80, 24).1;
+    assert!(before.contains("More below"));
+    a.paste("draft\nnext line");
+    a.chat.delta("b".into(), "new turn".into());
+    a.chat.tool("run".into(), "Run".into(), "tests".into());
+    a.chat.result("run", true, "passed".into());
+    let after = render(&mut a, 80, 24).1;
+    assert!(after.contains("New output"));
+    assert_eq!(a.chat.scroll.height, 14);
+    assert_eq!(before.lines().nth(2), after.lines().nth(2));
+    assert_eq!(a.chat.scroll.offset, top);
+    key(&mut a, F(10));
+    assert!(!render(&mut a, 120, 40).1.contains("New output"));
+    assert_eq!(a.chat.scroll.offset, a.chat.scroll.max_offset());
+    key(&mut a, F(9));
+    key(&mut a, Enter);
+    assert_eq!(a.chat.scroll.mode, ScrollMode::FollowingLatest);
+}
+
+#[test]
+fn unicode_markdown_resize_anchor() {
+    let mut a = app();
+    a.request = 1;
+    let words = (0..2000)
+        .map(|i| format!("文件{i:03} "))
+        .collect::<String>();
+    a.chat.delta("a".into(), format!("**{words}**"));
+    render(&mut a, 80, 24);
+    key(&mut a, F(9));
+    key(&mut a, PageDown);
+    let narrow = render(&mut a, 80, 24).1;
+    let marker = narrow
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let old = a.chat.scroll.content;
+    let wide = render(&mut a, 160, 50).1;
+    assert!(wide.lines().nth(2).unwrap().contains(marker));
+    assert!(a.chat.scroll.content < old);
+    assert_eq!(a.chat.scroll.mode, ScrollMode::ReadingHistory);
+    let rows = a.chat.rows(76, 24, "");
+    assert!(rows.iter().all(|l| {
+        l.width() <= 76
+            && l.spans[1]
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+    }));
+}
+
+#[test]
+fn tools_menus_and_auxiliary_views_are_independent() {
+    let mut a = app();
+    demo::initialize(&mut a, false);
+    demo::long_conversation(&mut a);
+    render(&mut a, 100, 30);
+    key(&mut a, PageUp);
+    let first = render(&mut a, 100, 30).1;
+    let old = a.chat.scroll.content;
+    key(&mut a, Tab);
+    let expanded = render(&mut a, 100, 30).1;
+    assert!(a.chat.scroll.content > old);
+    assert_eq!(first.lines().nth(2), expanded.lines().nth(2));
+    key(&mut a, Tab);
+    render(&mut a, 100, 30);
+    let start = a.chat.scroll.offset;
+    for menu in ["/", "@"] {
+        a.paste(menu);
+        render(&mut a, 100, 30);
+        a.wheel(ScrollDown);
+        assert_eq!(a.selected, 3);
+        key(&mut a, Esc);
+        a.edit.take(false);
+        assert_eq!(a.chat.scroll.offset, start);
+    }
+    a.key(KeyEvent::new(Char('g'), M::CONTROL));
+    let before = render(&mut a, 100, 24).1;
+    a.wheel(ScrollDown);
+    assert_ne!(render(&mut a, 100, 24).1, before);
+    key(&mut a, Esc);
+    assert!(
+        render(&mut a, 100, 30)
+            .1
+            .lines()
+            .take(23)
+            .eq(first.lines().take(23))
+    );
+    a.view = View::History;
+    a.wheel(ScrollDown);
+    assert_eq!(a.recent, 2);
+    a.view = View::Stats;
+    render(&mut a, 80, 10);
+    a.wheel(ScrollDown);
+    assert!(a.stats_scroll.offset > 0);
+    a.view = View::Help;
+    render(&mut a, 80, 10);
+    key(&mut a, PageDown);
+    assert_eq!(a.help_scroll.offset, 1);
+    assert_eq!(a.chat.scroll.offset, start);
+}
+
+#[test]
+fn oversized_permissions_scroll_before_confirmation() {
+    let mut a = transcript(100);
+    a.execution = Execution::Working;
+    render(&mut a, 80, 24);
+    key(&mut a, PageUp);
+    let top = a.chat.scroll.offset;
+    ask(&mut a);
+    a.permission.as_mut().unwrap().command = "echo test\n".repeat(50);
+    assert!(render(&mut a, 80, 24).1.contains("Review more"));
+    key(&mut a, Enter);
+    assert!(a.outgoing.is_empty());
+    a.wheel(ScrollDown);
+    assert_eq!(a.permission_scroll.offset, 3);
+    key(&mut a, F(10));
+    assert!(render(&mut a, 80, 24).1.contains("Enter Confirm"));
+    assert_eq!(a.chat.scroll.offset, top);
+}
+
+#[test]
+fn six_digit_offsets_and_cached_scrolling() {
+    let mut chat = Conversation::default();
+    chat.delta("large".into(), format!("{}tail", "x\n".repeat(100_000)));
+    assert_eq!(chat.rows(76, 17, "").last().unwrap().to_string(), "  tail");
+    assert_eq!(chat.scroll.offset, 99_985);
+    for _ in 0..100 {
+        chat.scroll.move_by(-3);
+        assert_eq!(chat.rows(76, 17, "").len(), 17);
+    }
+    assert_eq!(chat.scroll.offset, 99_685);
+    chat.scroll.move_by(isize::MIN);
+    assert_eq!(chat.rows(76, 17, "")[0].to_string(), "  ORBIT");
+}
+
+#[test]
+fn native_selection_keeps_paste_and_keyboard() {
+    let mut a = transcript(100);
+    render(&mut a, 80, 24);
+    let end = a.chat.scroll.offset;
+    key(&mut a, F(6));
+    a.wheel(ScrollUp);
+    assert_eq!(a.chat.scroll.offset, end);
+    key(&mut a, PageUp);
+    assert!(a.chat.scroll.offset < end);
+    a.paste("/mouse");
+    key(&mut a, Enter);
+    assert!(a.mouse.capture);
+    assert!(a.banner.contains("application"));
+    a.mouse.speed = 5;
+    let old = a.chat.scroll.offset;
+    a.wheel(ScrollUp);
+    assert_eq!(old - a.chat.scroll.offset, 5);
+    a.paste("one\ntwo");
+    assert_eq!(a.edit.text, "one\ntwo");
+}
+
+#[test]
+fn many_turns_and_expanded_multiline_tool_output() {
+    let mut a = app();
+    a.request = 1;
+    for i in 0..1_000 {
+        a.chat.user(format!("review {i}"));
+        a.chat.delta(
+            i.to_string(),
+            format!("**Check {i}**\n```rust\n{}\n```", "let a = 42;\n".repeat(6)),
+        );
+    }
+    a.chat
+        .tool("read".into(), "Read".into(), "src/long-path/".repeat(18));
+    a.chat.result(
+        "read",
+        true,
+        format!("{}last detail", "output line\n".repeat(250)),
+    );
+    let (_, collapsed) = render(&mut a, 80, 24);
+    assert!(collapsed.contains("Explored") && !collapsed.contains("last detail"));
+    let n = a.chat.scroll.content;
+    assert!(n > 10_000);
+    key(&mut a, Tab);
+    assert!(render(&mut a, 80, 24).1.contains("last detail"));
+    assert!(a.chat.scroll.content > n + 250);
+    key(&mut a, PageUp);
+    assert!(render(&mut a, 80, 24).1.contains("output line"));
+    key(&mut a, F(9));
+    assert!(render(&mut a, 80, 24).1.contains("review 0 "));
+    a.chat.user("next queued turn".into());
+    assert!(render(&mut a, 80, 24).1.contains("review 0 "));
+    assert_eq!(a.chat.scroll.offset, 0);
 }

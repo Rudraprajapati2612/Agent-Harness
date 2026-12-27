@@ -15,19 +15,19 @@ fn harness() -> Option<PathBuf> {
     exe.ancestors()
         .filter(|p| p.ends_with("apps/orbit-tui"))
         .map(|p| p.join("../anthropic/src/orbit.ts"))
-        .chain(env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/orbit/harness.ts")))
+        .chain(crate::auth::directory().ok().map(|p| p.join("harness.ts")))
         .find_map(|p| p.canonicalize().ok())
 }
 pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) -> Result<(), &'static str> {
     let entry = harness().ok_or("Set ORBIT_HARNESS to apps/anthropic/src/orbit.ts")?;
-    let source = entry.parent().ok_or("Invalid ORBIT_HARNESS path")?;
-    let home = if source.ends_with("src") {
-        source.parent().unwrap_or(source)
-    } else {
-        source
-    };
+    let config = crate::auth::directory().map_err(|_| "Set HOME or XDG_CONFIG_HOME")?;
     let mut child = Process::new("bun")
-        .current_dir(home)
+        .args(["--no-env-file", "--no-install", "--config=/dev/null"])
+        .env("ORBIT_CONFIG_DIR", config)
+        .env(
+            "ORBIT_DEVELOPMENT",
+            if cfg!(debug_assertions) { "1" } else { "0" },
+        )
         .arg(&entry)
         .env(
             "ORBIT_ROOT",
@@ -130,4 +130,81 @@ pub async fn files() -> Vec<String> {
         }
     }
     files
+}
+
+pub async fn diagnose(full: bool) -> std::io::Result<()> {
+    let config = crate::auth::directory()?.join(".env");
+    if full {
+        println!(
+            "Orbit v{} · Rust client available",
+            env!("CARGO_PKG_VERSION")
+        );
+        let bun = Process::new("bun")
+            .args(["--no-env-file", "--config=/dev/null", "--version"])
+            .output()
+            .await;
+        println!(
+            "Bun  {}",
+            if bun.is_ok_and(|r| r.status.success()) {
+                "available"
+            } else {
+                "missing"
+            }
+        );
+        println!(
+            "Harness  {}",
+            harness().map_or("missing".into(), |p| clean(&p.display().to_string()))
+        );
+        println!(
+            "Workspace  {}",
+            clean(&env::current_dir()?.display().to_string())
+        );
+    }
+    println!("Configuration  {}", clean(&config.display().to_string()));
+    let (commands, rx) = tokio::sync::mpsc::channel(2);
+    let (tx, mut reply) = tokio::sync::mpsc::channel(4);
+    let mut task = tokio::spawn(run(rx, tx));
+    let _ = commands.send(Command::Diagnose).await;
+    let packet = timeout(Duration::from_secs(5), reply.recv()).await;
+    let _ = commands.try_send(Command::Shutdown);
+    drop(reply);
+    let reason = timeout(Duration::from_secs(2), &mut task).await;
+    if let Ok(Some(Packet {
+        event:
+            Event::Diagnostics {
+                provider,
+                model,
+                credential,
+                workspace,
+                permissions,
+            },
+        ..
+    })) = packet
+    {
+        if full {
+            if std::path::Path::new(&workspace) != env::current_dir()?.canonicalize()? {
+                return Err(std::io::Error::other("Harness workspace mismatch"));
+            }
+            println!(
+                "Harness connectivity  connected · JSONL v1\nModel  {}\nPermissions  {}",
+                clean(&model),
+                clean(&permissions)
+            );
+        }
+        println!(
+            "Provider  {}\nAICREDITS_API_KEY  {}\nAuthentication  unverified (no provider request)",
+            clean(&provider),
+            clean(&credential)
+        );
+        Ok(())
+    } else {
+        task.abort();
+        let msg = match reason {
+            Ok(Ok(Err(s))) => s,
+            _ => "No compatible response. Check Bun and ORBIT_HARNESS.",
+        };
+        Err(std::io::Error::other(format!(
+            "Harness disconnected. {msg}"
+        )))
+    }
 }

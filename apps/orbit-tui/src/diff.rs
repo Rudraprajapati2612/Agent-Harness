@@ -14,6 +14,7 @@ struct Hunk {
 }
 struct File {
     path: String,
+    raw: String,
     counts: Row,
     hunks: Vec<Hunk>,
 }
@@ -74,6 +75,7 @@ impl From<Patch> for File {
         }
         Self {
             path: clean(&p.path),
+            raw: crate::protocol::plain(&p.patch),
             counts: Line::from(vec![
                 s(format!("+{} ", p.added), OK),
                 s(format!("-{}", p.removed), FAIL),
@@ -114,13 +116,31 @@ fn code((a, b, text): &(String, String, String), x: usize, w: usize) -> Row {
     row
 }
 impl Diff {
+    pub fn current_patch(&self) -> String {
+        let Some(file) = self.files.get(self.index) else {
+            return String::new();
+        };
+        if file.raw.starts_with("@@") {
+            format!(
+                "--- a/{}\n+++ b/{}\n{}\n",
+                file.path,
+                file.path,
+                file.raw.trim_end_matches('\n')
+            )
+        } else {
+            file.raw.clone()
+        }
+    }
     pub fn load(&mut self, p: Vec<Patch>) {
         *self = Self {
             files: p.into_iter().map(File::from).collect(),
             ..Self::default()
         }
     }
-    pub fn key(&mut self, k: KeyCode, page: usize) {
+    pub fn scroll(&mut self, delta: isize) {
+        self.top = self.top.saturating_add_signed(delta)
+    }
+    pub fn key(&mut self, k: KeyCode) {
         let len = self.files.len();
         if len == 0 {
             return;
@@ -135,9 +155,8 @@ impl Diff {
             Left => self.x = self.x.saturating_sub(4),
             Right => self.x += 4,
             Up => self.top = self.top.saturating_sub(1),
-            Down => self.top += 1,
-            PageUp => self.top = self.top.saturating_sub(page),
-            PageDown => self.top += page,
+            Down => self.top = self.top.saturating_add(1),
+
             Char(' ') => {
                 let mut start = 0;
                 for h in &mut file.hunks {
@@ -179,7 +198,9 @@ impl Diff {
             .iter()
             .map(|h| 1 + if h.closed { 0 } else { h.lines.len() })
             .sum();
-        self.top = self.top.min(len.saturating_sub(1));
+        self.top = self
+            .top
+            .min(len.saturating_sub(height.saturating_sub(4).max(1)));
         let mut skip = self.top;
         let limit = height.saturating_sub(2);
         for h in &file.hunks {

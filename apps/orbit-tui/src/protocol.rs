@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     Initialize,
+    Diagnose,
     ChangeMode,
     Submit {
         id: u64,
@@ -70,6 +71,13 @@ pub struct Patch {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    Diagnostics {
+        provider: String,
+        model: String,
+        credential: String,
+        workspace: String,
+        permissions: String,
+    },
     Ready {
         model: String,
         mode: String,
@@ -130,6 +138,9 @@ pub struct Packet {
 /// Strip control strings before measuring display columns. No raw input bytes
 /// ever go to the terminal backend, including incomplete escape sequences.
 pub fn clean(s: &str) -> String {
+    plain(s).replace('\t', "    ")
+}
+pub fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -154,7 +165,7 @@ pub fn clean(s: &str) -> String {
                 }
                 _ => {}
             },
-            '\t' => out.push_str("    "),
+            '\t' => out.push(c),
             '\n' => out.push(c),
             '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
             _ if !c.is_control() => out.push(c),

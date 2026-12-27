@@ -16,9 +16,27 @@ bun run orbit:build
 bun run orbit:test
 ```
 
-Set `AICREDITS_API_KEY` in your environment or the harness's private Bun environment file before sending a model prompt. Orbit uses the existing AI Credits endpoint and `anthropic/claude-haiku-5-5`. The provider must support Anthropic Messages streaming. A missing key produces a visible error. Normal launches never switch to the demo.
+## AI Credits authentication
 
-Use `--no-animations` for static art and spinner, or set `NO_COLOR=1` to disable colours. Orbit uses the alternate screen, bracketed paste and mouse wheel capture. Ctrl+D or Ctrl+C exits.
+After installation, run these commands from any directory.
+
+```sh
+orbit auth login
+orbit auth status
+orbit doctor
+```
+
+Login reads a hidden key from the terminal and writes `AICREDITS_API_KEY` to `$XDG_CONFIG_HOME/orbit/.env` (default `~/.config/orbit/.env`). On Unix the new file has mode 0600. It is plaintext. Keep the configuration directory private. Use `orbit auth logout` to remove just the saved key. Neither status nor doctor calls the provider. Doctor starts the actual Bun adapter, checks its JSONL reply and workspace, and reports the active model and available permissions.
+
+The harness checks these sources in order on each model prompt.
+
+1. A nonempty `AICREDITS_API_KEY` inherited at launch.
+2. The user configuration file.
+3. Only for a debug build, the trusted `apps/anthropic/.env` beside the harness.
+
+Use an AI Credits credential for `https://api.aicredits.in`. The adapter does not forward an unrelated `ANTHROPIC_AUTH_TOKEN`. Orbit uses `anthropic/claude-haiku-5-5` with Anthropic Messages streaming. If the key is missing, log in from another terminal and retry the prompt in the running session. To replace an exported override, unset it and restart Orbit. The child inherits the launch directory with Bun's automatic dotenv and workspace bunfig loading disabled. Pass tool settings explicitly in the environment.
+
+Use `--no-animations` for static art and spinner, or set `NO_COLOR=1` to disable colours. Orbit uses the alternate screen and bracketed paste. Mouse capture defaults to on. Start with `--no-mouse` for native selection. Ctrl+D or Ctrl+C exits.
 
 ## Launch from another project
 
@@ -31,7 +49,7 @@ ln -s "$PWD/apps/orbit-tui/target/release/orbit" "$HOME/.local/bin/orbit"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Add the PATH export to your shell profile if needed. You can now run `orbit` from any project. For a copied binary or `cargo install --path apps/orbit-tui --locked`, set `ORBIT_HARNESS` to the absolute path of the trusted `apps/anthropic/src/orbit.ts` entry point, or symlink that file to `~/.config/orbit/harness.ts`. Orbit resolves that path independently of the launch directory.
+Add the PATH export to your shell profile if needed. You can now run `orbit` from any project. For a copied binary or `cargo install --path apps/orbit-tui --locked`, set `ORBIT_HARNESS` to the absolute path of the trusted `apps/anthropic/src/orbit.ts` entry point, or symlink that file to `${XDG_CONFIG_HOME:-$HOME/.config}/orbit/harness.ts`. Orbit resolves that path independently of the launch directory.
 
 ## Tools and privacy
 
@@ -56,6 +74,25 @@ Set `ORBIT_TOOLS=1` before launch to enable Agent mode with approval-gated write
 
 The footer shows cumulative input including cache reads and writes, cumulative output, estimated cost and last request occupancy relative to the configured budget. Occupancy uses the latest input plus output. It is distinct from cumulative usage and may differ from provider capacity. A dash means unavailable. There is no provider price catalogue, dollar limit or standardized test reporter. Exit status alone never implies a passing test count. Cost covers reported model tokens only.
 
+## Scrolling
+
+Orbit scrolls its own wrapped conversation history in the alternate screen. Wheel and trackpad reports move three visual rows each. Use `orbit --scroll-rows 1` for fine scrolling or `--no-scrollbar` to hide the right-hand position marker. Trackpads depend on the terminal or multiplexer forwarding wheel events. Some terminals intercept modified keys or function keys.
+
+Scrolling up pauses following while output continues. The prompt divider shows **New output** when more arrives. Scroll to the bottom, press Ctrl+End or F10, or submit a prompt to follow again. Menus, file and session lists, permission details and other views receive navigation while open. For long permission requests, page through the details to the end before confirming.
+
+## Copy and paste
+
+Press **F6** or enter **`/mouse`** to switch modes and see the resulting mode in the hints line. In native mode drag to select visible text anywhere, then use your terminal’s copy shortcut (usually Ctrl+Shift+C). Use Ctrl+Shift+V or Shift+Insert for native paste. Bracketed paste inserts a single edit, normalizes line endings, preserves tabs and Unicode, and never confirms a permission. Use a terminal that supports bracketed paste for multiline input. In application mode (the default, also `--mouse`), hold Shift while dragging if your emulator supports overriding mouse capture. Keyboard scrolling and bracketed paste work in both modes.
+
+| Command | Copied text |
+| --- | --- |
+| `/copy` | Last completed assistant answer, without screen wrapping |
+| `/copy error` | Latest execution or connection error |
+| `/copy code` | Latest complete fenced block without the fences |
+| `/copy diff` | Selected file’s full patch, including folded lines. Leave the diff with Esc first. |
+
+Orbit uses wl-clipboard on Wayland, xclip or xsel on X11, and pbcopy/pbpaste on macOS. If the terminal sends Shift+Insert as a key, Orbit uses the corresponding clipboard reader. Clipboard helpers run on the host running Orbit. Over SSH without a forwarded display or on a headless machine, use your local terminal’s native copy and paste. Missing helpers give a nonfatal status message.
+
 ## Keyboard
 
 | Keys | Action |
@@ -67,7 +104,10 @@ The footer shows cumulative input including cache reads and writes, cumulative o
 | / and @ | Filter commands or select a workspace file. Use arrows, Tab, Enter and Esc. The picker indexes up to 50,000 ripgrep paths. |
 | ! | Run a command through the harness when enabled |
 | Tab | Toggle exploration details |
-| PageUp/PageDown, mouse wheel | Scroll conversation. Home and End jump while scrolled. |
+| PageUp/PageDown | Scroll a conversation page with two rows of overlap |
+| Ctrl+Up/Down or F7/F8 | Scroll one row |
+| Ctrl+Home/End or F9/F10 | Jump to first/latest. Plain Home/End also jump with an empty draft while reading history. |
+| F6 or `/mouse` | Toggle application scrolling and native selection |
 | Ctrl+R | Browse recent sessions. Arrows select and Enter resumes. |
 | Ctrl+G | Review changes without losing a draft |
 | Tab, Shift+Tab, arrows, PageUp/PageDown, Space in diff | Switch files, scroll, pan and fold the top hunk |
@@ -77,6 +117,8 @@ The footer shows cumulative input including cache reads and writes, cumulative o
 Use `/help`, `/stats`, `/context`, `/cost`, `/memory`, `/diff`, `/resume`, `/mode`, `/clear` and `/exit`. The single configured model is shown by `/model`. The harness compacts automatically during request preparation. `/compact` explains that behavior.
 
 ## Offline demo
+
+Run `orbit --demo --scenario long-conversation` for 40 preloaded fixture reviews with tool results and code blocks followed by 500 streamed lines. Try PageUp during streaming, Ctrl+G and Esc to visit the diff, then Ctrl+End to follow.
 
 Run `orbit --demo --no-animations` for a fixed planet frame, or omit the animation flag for the eight-second orbit. Press Enter on an empty prompt to start the Redis scenario. Watch concurrent reads finish in reverse order. Approve the test request, wait for the final message, then open `/diff`. Use Esc to return. Demo history, metrics, timing and code excerpts are fixtures. Demo execution never launches Bun, Git, ripgrep, a shell or a provider.
 
@@ -92,12 +134,13 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
 python3 tests/terminal_smoke.py
+python3 tests/integration.py
 cd ../anthropic
 bun run typecheck
 bun test ./src
 ```
 
-The Linux PTY smoke test runs an approved `pwd` in a temporary directory, checks demo cancellation, resizes the terminal and compares termios before and after Ctrl+D and SIGTERM. The SDK fixture feeds local SSE data into a subprocess. No provider credits are required for verification.
+The integration test uses temporary credentials, a clipboard stand-in and an offline SDK stream through the release client and the actual agent loop. It checks workspace isolation, login, retry and logout. The Linux PTY smoke test runs an approved `pwd` in a temporary directory, checks demo cancellation, resizes the terminal and compares termios before and after Ctrl+D and SIGTERM. The SDK fixture feeds local SSE data into a subprocess. No provider credits are required for verification.
 
 The Rust event loop selects keyboard, paste, resize, metadata, agent events and monotonic animation timers. Bounded channels carry 32 commands and 256 events. Up to 128 queued events are applied before drawing. Ratatui updates changed cells. Conversation rows are cached by logical line and width. Diff syntax colouring runs on visible rows.
 
