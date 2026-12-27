@@ -200,50 +200,39 @@ test("retrieval-only evaluation omits memory, web and cache and records truncati
 });
 
 test("web scrape validates URLs and pages mocked Markdown offline", async () => {
-  const registry = createRegistry({ web: true });
-  const saved = globalThis.fetch,
-    key = process.env.FIRECRAWL_API_KEY;
   let count = 0;
-  try {
-    process.env.FIRECRAWL_API_KEY = "fixture";
-    globalThis.fetch = Object.assign(
-      async () => {
+  const registry = createRegistry({
+    web: true,
+    options: {
+      read: async (url) => {
         count++;
-        return Response.json({
-          success: true,
-          data: { markdown: "z".repeat(12345) },
-        });
+        return {
+          url,
+          type: "text/markdown",
+          headers: new Headers(),
+          body: "z".repeat(12345),
+        };
       },
-      { preconnect: saved.preconnect },
-    );
-    for (const url of [
-      "file:///tmp/doc",
-      "http://127.0.0.1",
-      "https://user:pass@example.org",
-    ]) {
-      expect(
-        (
-          await executeCall(
-            { root },
-            call("w", "web_scrape", { url }),
-            registry,
-          )
-        ).isError,
-      ).toBe(true);
-    }
-    expect(count).toBe(0);
-    const page = await executeCall(
-      { root },
-      call("w", "web_scrape", { url: "https://example.org/guide" }),
-      registry,
-    );
-    expect(page.metadata.nextOffset).toBe(12000);
-    expect(count).toBe(1);
-  } finally {
-    globalThis.fetch = saved;
-    if (key === undefined) delete process.env.FIRECRAWL_API_KEY;
-    else process.env.FIRECRAWL_API_KEY = key;
+    },
+  });
+  for (const url of [
+    "file:///tmp/doc",
+    "http://127.0.0.1",
+    "https://user:pass@example.org",
+  ]) {
+    expect(
+      (await executeCall({ root }, call("w", "web_scrape", { url }), registry))
+        .isError,
+    ).toBe(true);
   }
+  expect(count).toBe(0);
+  const page = await executeCall(
+    { root },
+    call("w", "web_scrape", { url: "https://example.org/guide" }),
+    registry,
+  );
+  expect(page.metadata.nextOffset).toBe(12000);
+  expect(count).toBe(1);
 });
 
 test("turn limit, failed tools and model errors are captured without leaking secrets", async () => {

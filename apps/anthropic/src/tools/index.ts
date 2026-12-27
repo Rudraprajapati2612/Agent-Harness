@@ -3,20 +3,28 @@ import { searchFilesTool, searchContentTool } from "./filesystem/search";
 import { ToolRegistry } from "./core/registry";
 import { listFileTool } from "./filesystem/list_file";
 import { readfileTool } from "./filesystem/read_file";
-import { webSearchTool, webScrapeTool } from "./web_search/web";
+import { webTools, type WebOptions } from "./web_search/web";
 
-export function createRegistry({ web = true, memory = false } = {}) {
+export function createRegistry({
+  web = true,
+  memory = false,
+  local = true,
+  search = true,
+  options = {} as WebOptions,
+} = {}) {
   const registry = new ToolRegistry();
-  for (const tool of [
-    listFileTool,
-    readfileTool,
-    searchFilesTool,
-    searchContentTool,
-  ])
-    registry.register(tool);
+  if (local)
+    for (const tool of [
+      listFileTool,
+      readfileTool,
+      searchFilesTool,
+      searchContentTool,
+    ])
+      registry.register(tool);
   if (web) {
-    registry.register(webSearchTool);
-    registry.register(webScrapeTool);
+    const tools = webTools(options);
+    if (search) registry.register(tools.search);
+    registry.register(tools.fetchTool);
   }
   if (memory) {
     registry.register(updateNotesTool);
@@ -24,7 +32,6 @@ export function createRegistry({ web = true, memory = false } = {}) {
   }
   return registry;
 }
-
 export const registry = createRegistry();
 export const tools = registry.getDefinitions();
 export { registry as registery, tools as tool };

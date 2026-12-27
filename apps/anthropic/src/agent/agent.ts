@@ -37,6 +37,7 @@ export function redact(text: string) {
     process.env.ANTHROPIC_AUTH_TOKEN,
     process.env.ANTHROPIC_API_KEY,
     process.env.FIRECRAWL_API_KEY,
+    process.env.GITHUB_TOKEN,
   ]) {
     if (key)
       text = text

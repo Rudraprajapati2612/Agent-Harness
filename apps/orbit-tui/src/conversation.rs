@@ -103,7 +103,10 @@ pub struct Tool {
 }
 impl Tool {
     fn explore(&self) -> bool {
-        matches!(self.op.as_str(), "Read" | "Search" | "List")
+        matches!(
+            self.op.as_str(),
+            "Read" | "Search" | "List" | "Read local" | "Search code"
+        )
     }
     fn row(&self, w: usize) -> (Row, bool) {
         let (icon, color, detail) = match &self.result {
@@ -114,7 +117,14 @@ impl Tool {
         let left = Line::from(vec![
             s(format!("  {icon} "), color),
             s(
-                format!("{:<8}", self.op),
+                format!(
+                    "{:<8}",
+                    if self.op.len() >= 8 {
+                        format!("{} ", self.op)
+                    } else {
+                        self.op.clone()
+                    }
+                ),
                 if self.result.is_none() {
                     ACTIVE
                 } else {
@@ -387,7 +397,10 @@ impl Conversation {
                     }
                     Block::Tools(v) => {
                         if v[0].explore() && v.iter().all(|t| matches!(t.result, Some((true, _)))) {
-                            let n = v.iter().filter(|t| t.op == "Search").count();
+                            let n = v
+                                .iter()
+                                .filter(|t| matches!(t.op.as_str(), "Search" | "Search code"))
+                                .count();
                             let label = format!(
                                 "Explored {} files and {n} search{}",
                                 v.len() - n,

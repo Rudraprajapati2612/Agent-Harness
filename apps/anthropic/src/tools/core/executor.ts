@@ -1,3 +1,4 @@
+import { WebError } from "../web_search/http";
 import { registry as defaultRegistry } from "..";
 import { asResult, type ToolContext, type ToolResult } from "./types";
 import type { ToolRegistry } from "./registry";
@@ -45,9 +46,11 @@ export async function executeCall(
     isError = true;
     // Do not return third-party HTTP response bodies or filesystem details.
     result = asResult(
-      error instanceof Error && error.name === "ZodError"
-        ? "Invalid arguments. Check the tool input schema."
-        : "Tool failed. Check the tool name, access and input.",
+      error instanceof WebError
+        ? error.message
+        : error instanceof Error && error.name === "ZodError"
+          ? "Invalid arguments. Check the tool input schema."
+          : "Tool failed. Check the tool name, access and input.",
     );
   }
   return {

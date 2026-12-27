@@ -4,7 +4,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { runAgent, redact } from "./agent/agent";
 import { ContextManager } from "./ContextManager/manager";
-import { createRegistry } from "./tools";
+import { orbitRegistry, intent, webConfig, diagnostics } from "./orbit/web";
+import { WebError, publicURL } from "./tools/web_search/http";
 import { executeCall } from "./tools/core/executor";
 import { Gate, actions, type Patch } from "./orbit/actions";
 import { account, capacity, fresh, model, Store } from "./orbit/session";
@@ -52,17 +53,52 @@ async function turn(id: number, text: string, signal: AbortSignal) {
     type: "error",
     text: "Agent failed. Check workspace access, ripgrep and AGENT_BUDGET.",
   };
-  const registry = createRegistry({
-    memory: true,
-    web: process.env.AGENT_WEB === "1",
+  const status = await credentials();
+  const routing = intent(text);
+  const external = routing.external;
+  let firstFetch = true;
+  const registry = orbitRegistry(external, {
+    signal,
+    async authorize(value) {
+      if (redact(value) !== value)
+        throw new WebError("Blocked credential in web request.");
+      if (external && routing.url && firstFetch) {
+        const initial = publicURL(routing.url);
+        const github = initial.hostname === "github.com";
+        if (
+          value !== initial.href &&
+          !(
+            github &&
+            value.replace(/\/$/, "") === initial.href.replace(/\/$/, "")
+          )
+        )
+          throw new WebError("Fetch the exact user URL first.");
+        firstFetch = false;
+      }
+      if (!external) {
+        try {
+          await gate.ask(
+            id,
+            signal,
+            emit,
+            "web:" + value,
+            "Public web request: " + value,
+            "Send this URL or search query outside the workspace.",
+            "Only approve public input. Do not send local code or secrets.",
+          );
+        } catch {
+          throw new WebError("Public web request denied.");
+        }
+      }
+    },
   });
-  if (writable) {
+  if (writable && !external) {
     const { run, write } = actions(root, id, signal, gate, emit, patches);
     registry.register(run);
     registry.register(write);
   }
   let visible = "";
-  const previous = session.messages.slice(-16);
+  const previous = external ? [] : session.messages.slice(-16);
   const changed = new Set<string>();
   let modelStarted = false;
   let rejected = false;
@@ -111,7 +147,41 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       };
       return;
     }
-    const status = await credentials();
+    try {
+      for (const url of routing.urls)
+        if (external || /@|token=|key=|signature=|password=/i.test(url))
+          publicURL(url);
+    } catch {
+      end = {
+        type: "error",
+        text: "Invalid or unsupported public URL. Remove credentials or private addresses.",
+      };
+      return;
+    }
+    if (external) {
+      const c = webConfig();
+      if (!c.enabled) {
+        end = {
+          type: "error",
+          text:
+            "Web retrieval " +
+            c.fetch.toLowerCase() +
+            ". Set AGENT_WEB=1 in Orbit configuration.",
+        };
+        return;
+      }
+      if (!routing.url && !c.configured) {
+        end = {
+          type: "error",
+          text: "Web search requires FIRECRAWL_API_KEY in Orbit configuration.",
+        };
+        return;
+      }
+    }
+    if (redact(text) !== text) {
+      end = { type: "error", text: "Remove credentials from the prompt." };
+      return;
+    }
     if (!process.env.AICREDITS_API_KEY) {
       end = {
         type: "error",
@@ -128,12 +198,15 @@ async function turn(id: number, text: string, signal: AbortSignal) {
     const manager = await ContextManager.initialize({
       root,
       task: text,
+      external,
+      memory: !external,
       cache: process.env.AGENT_CACHE === "1",
       budget: capacity,
       registry,
     });
-    for (const note of session.notes.slice(-5))
-      manager.state.memory.add(note, []);
+    if (!external)
+      for (const note of session.notes.slice(-5))
+        manager.state.memory.add(note, []);
     // Preserve the manager's invariant that the current task comes first
     // and that every later pair is an assistant/tool-result exchange.
     while (
@@ -163,26 +236,54 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           const op =
             (
               {
-                read_file: "Read",
+                read_file: "Read local",
+                web_fetch:
+                  typeof args.url === "string" &&
+                  /github\.com\/[^/]+\/[^/]+/.test(args.url)
+                    ? "Read remote"
+                    : "Fetch URL",
+                web_search: "Search web",
                 list_files: "List",
-                search_content: "Search",
-                search_files: "Search",
+                search_content: "Search code",
+                search_files: "Search code",
                 write_file: "Edit",
                 run_command: "Run",
               } as Record<string, string>
             )[call.name] ?? call.name;
+          let target = String(args.command ?? args.query ?? args.path ?? "");
+          if (args.url) {
+            try {
+              const u = publicURL(String(args.url));
+              target = u.host + u.pathname;
+            } catch {
+              target = "Invalid URL";
+            }
+          }
           emit({
             type: "tool",
             call: call.id,
             op,
-            target: String(args.command ?? args.path ?? args.query ?? "").slice(
-              0,
-              512,
-            ),
+            target: target.slice(0, 512),
           });
           const r = await run();
           u.tools++;
           let detail = (r.durationMs / 1000).toFixed(3) + "s";
+          const web = call.name.startsWith("web_");
+          if (web) {
+            if (r.isError) detail = r.content + " · " + detail;
+            else {
+              const info = JSON.parse(r.content);
+              detail =
+                (info.kind ??
+                  info.results.length +
+                    (info.results.length === 1 ? " result" : " results")) +
+                " · " +
+                Buffer.byteLength(r.content) +
+                " B · " +
+                (info.cached ? "cached · " : "") +
+                detail;
+            }
+          }
           if (call.name === "run_command" && !r.isError) {
             const status = JSON.parse(r.content).status;
             r.isError = status !== 0;
@@ -199,7 +300,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
             type: "result",
             call: call.id,
             ok: !r.isError,
-            detail: r.isError ? "Denied or failed · " + detail : detail,
+            detail: r.isError && !web ? "Denied or failed · " + detail : detail,
           });
           emit({ type: "usage", usage: u });
           return r;
@@ -207,7 +308,13 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       },
       async send(request) {
         signal.throwIfAborted();
-        if (writable && typeof request.system === "string")
+        if (external && !manager.state.stops.length)
+          request.tool_choice = {
+            type: "tool",
+            name: routing.url ? "web_fetch" : "web_search",
+            disable_parallel_tool_use: true,
+          };
+        if (writable && !external && typeof request.system === "string")
           request.system = request.system.replace(
             "You can read the project but cannot change or run it.",
             "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
@@ -222,6 +329,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           process.env.ANTHROPIC_API_KEY,
           process.env.ANTHROPIC_AUTH_TOKEN,
           process.env.FIRECRAWL_API_KEY,
+          process.env.GITHUB_TOKEN,
         ].filter((k): k is string => !!k);
         const flush = (final: boolean) => {
           buffer = redact(buffer);
@@ -239,10 +347,17 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           }
         };
         const stream = client.messages.stream(
-          { ...request, model },
+          { ...JSON.parse(redact(JSON.stringify(request))), model },
           { signal },
         );
+        // Suppress claims about a remote task until a real result is available.
+        const evidenced =
+          !external ||
+          manager.state.executions.some(
+            (r) => !r.isError && r.name.startsWith("web_"),
+          );
         stream.on("text", (delta) => {
+          if (!evidenced) return;
           if (!visible) u.ttft = elapsed();
           buffer += delta;
           flush(false);
@@ -259,9 +374,24 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         return response;
       },
     });
-    session.notes = manager.state.memory.notes.map((n) => n.text).slice(-20);
+    if (!external)
+      session.notes = manager.state.memory.notes.map((n) => n.text).slice(-20);
     if (result.reason !== "end_turn") {
       end = { type: "error", text: "Agent stopped · " + result.reason };
+      return;
+    }
+    if (
+      external &&
+      !manager.state.executions.some(
+        (r) => !r.isError && r.name.startsWith("web_"),
+      )
+    ) {
+      end = {
+        type: "error",
+        text:
+          manager.state.executions.find((r) => r.isError)?.content ??
+          "No external source was retrieved.",
+      };
       return;
     }
     if (visible)
@@ -318,7 +448,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
 const id = z.number().int().positive();
 const schema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("initialize") }),
-  z.object({ type: z.literal("diagnose") }),
+  z.object({ type: z.literal("diagnose"), probe: z.boolean().optional() }),
   z.object({ type: z.literal("change_mode") }),
   z.object({ type: z.literal("shutdown") }),
   z.object({ type: z.literal("submit"), id, text: z.string().min(1) }),
@@ -342,10 +472,8 @@ try {
     const c = schema.parse(raw);
     if (c.type === "shutdown") break;
     if (c.type === "diagnose") {
-      const tools = createRegistry({
-        memory: true,
-        web: process.env.AGENT_WEB === "1",
-      }).list();
+      const credential = await credentials();
+      const tools = orbitRegistry().list();
       if (writable)
         tools.push("write_file (approval)", "run_command (approval)");
       send({
@@ -353,7 +481,8 @@ try {
         workspace: root,
         model,
         provider: "AI Credits",
-        credential: await credentials(),
+        credential,
+        web: await diagnostics(c.probe === true),
         permissions: tools.join(", "),
       });
       continue;

@@ -42,8 +42,9 @@ export class RepositoryIndex {
   private constructor(readonly root: string) {}
   limited = false;
 
-  static async create(root: string) {
+  static async create(root: string, indexFiles = true) {
     const index = new RepositoryIndex(await realpath(root));
+    if (!indexFiles) return index;
     if (!Bun.which("rg"))
       throw new Error("Install ripgrep (rg) to index the repository");
     const scan = Bun.spawn(

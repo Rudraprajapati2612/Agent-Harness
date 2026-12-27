@@ -103,7 +103,14 @@ export class AgentState {
         type: "tool_result",
         tool_use_id: id,
         is_error: isError,
-        content: JSON.stringify({ content, metadata }),
+        // Web tools already include provenance and pagination in their JSON.
+        content:
+          !isError &&
+          (name === "web_fetch" ||
+            name === "web_search" ||
+            name === "web_scrape")
+            ? content
+            : JSON.stringify({ content, metadata }),
       };
     });
     this.messages.push({ role: "user", content: blocks });

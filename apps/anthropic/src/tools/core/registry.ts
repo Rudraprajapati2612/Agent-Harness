@@ -17,6 +17,7 @@ export class ToolRegistry {
     // Accept the former spelling without advertising a duplicate tool.
     const tool =
       this.tools.get(name) ??
+      (name === "web_scrape" ? this.tools.get("web_fetch") : undefined) ??
       (name === "read_files" ? this.tools.get("read_file") : undefined);
 
     if (!tool) {

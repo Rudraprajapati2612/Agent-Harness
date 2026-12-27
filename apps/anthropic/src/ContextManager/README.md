@@ -41,8 +41,10 @@ execution. Each task has a separate `AgentState` and `SessionMemory`.
 - Successful tool observations can be cited by their tool use IDs in
   `update_notes`. `read_notes` returns notes and observations for this session.
   References establish provenance, not the truth of a model's interpretation.
-- Set `AGENT_WEB=1` to enable Firecrawl's `web_search` and `web_scrape`.
-  Searches and URLs are sent to an external service. Keep private data out of them.
+- The standalone CLI opts into web tools with `AGENT_WEB=1`. Orbit enables
+  direct public `web_fetch` by default and registers `web_search` when a
+  Firecrawl key is configured. Pure external Orbit tasks omit local navigation
+  hints, project rules and indexing. See the Orbit README for permissions.
 
 ## Budget and caching
 

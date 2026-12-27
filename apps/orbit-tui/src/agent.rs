@@ -164,7 +164,7 @@ pub async fn diagnose(full: bool) -> std::io::Result<()> {
     let (commands, rx) = tokio::sync::mpsc::channel(2);
     let (tx, mut reply) = tokio::sync::mpsc::channel(4);
     let mut task = tokio::spawn(run(rx, tx));
-    let _ = commands.send(Command::Diagnose).await;
+    let _ = commands.send(Command::Diagnose { probe: full }).await;
     let packet = timeout(Duration::from_secs(5), reply.recv()).await;
     let _ = commands.try_send(Command::Shutdown);
     drop(reply);
@@ -177,6 +177,7 @@ pub async fn diagnose(full: bool) -> std::io::Result<()> {
                 credential,
                 workspace,
                 permissions,
+                web,
             },
         ..
     })) = packet
@@ -190,6 +191,16 @@ pub async fn diagnose(full: bool) -> std::io::Result<()> {
                 clean(&model),
                 clean(&permissions)
             );
+            if let Some(w) = web {
+                println!(
+                    "Web search  {} (configuration)\nWeb fetch  {} (configuration)\nFirecrawl  {} (authentication unverified)\nGitHub API  {} (live rate probe)\nRegistered web tools  {}",
+                    clean(&w.search),
+                    clean(&w.fetch),
+                    clean(&w.firecrawl),
+                    clean(&w.github),
+                    clean(&w.tools)
+                );
+            }
         }
         println!(
             "Provider  {}\nAICREDITS_API_KEY  {}\nAuthentication  unverified (no provider request)",

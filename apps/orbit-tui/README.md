@@ -26,7 +26,7 @@ orbit auth status
 orbit doctor
 ```
 
-Login reads a hidden key from the terminal and writes `AICREDITS_API_KEY` to `$XDG_CONFIG_HOME/orbit/.env` (default `~/.config/orbit/.env`). On Unix the new file has mode 0600. It is plaintext. Keep the configuration directory private. Use `orbit auth logout` to remove just the saved key. Neither status nor doctor calls the provider. Doctor starts the actual Bun adapter, checks its JSONL reply and workspace, and reports the active model and available permissions.
+Login reads a hidden key from the terminal and writes `AICREDITS_API_KEY` to `$XDG_CONFIG_HOME/orbit/.env` (default `~/.config/orbit/.env`). On Unix the new file has mode 0600. It is plaintext. Keep the configuration directory private. Use `orbit auth logout` to remove just the saved key. Neither status nor doctor calls the model provider. With web enabled, doctor checks the GitHub API rate limit. It does not bill a search or verify Firecrawl authentication. Doctor starts the actual Bun adapter, checks its JSONL reply and workspace, and reports the active model and available permissions.
 
 The harness checks these sources in order on each model prompt.
 
@@ -34,7 +34,7 @@ The harness checks these sources in order on each model prompt.
 2. The user configuration file.
 3. Only for a debug build, the trusted `apps/anthropic/.env` beside the harness.
 
-Use an AI Credits credential for `https://api.aicredits.in`. The adapter does not forward an unrelated `ANTHROPIC_AUTH_TOKEN`. Orbit uses `anthropic/claude-haiku-5-5` with Anthropic Messages streaming. If the key is missing, log in from another terminal and retry the prompt in the running session. To replace an exported override, unset it and restart Orbit. The child inherits the launch directory with Bun's automatic dotenv and workspace bunfig loading disabled. Pass tool settings explicitly in the environment.
+Use an AI Credits credential for `https://api.aicredits.in`. The adapter does not forward an unrelated `ANTHROPIC_AUTH_TOKEN`. Orbit uses `anthropic/claude-haiku-5-5` with Anthropic Messages streaming. If the key is missing, log in from another terminal and retry the prompt in the running session. To replace an exported override, unset it and restart Orbit. The child inherits the launch directory with Bun's automatic dotenv and workspace bunfig loading disabled. Only allowlisted global credentials and the web switch are loaded. Set write and shell permissions explicitly in the environment.
 
 Use `--no-animations` for static art and spinner, or set `NO_COLOR=1` to disable colours. Orbit uses the alternate screen and bracketed paste. Mouse capture defaults to on. Start with `--no-mouse` for native selection. Ctrl+D or Ctrl+C exits.
 
@@ -61,7 +61,7 @@ Set `ORBIT_TOOLS=1` before launch to enable Agent mode with approval-gated write
 - Session grants match an exact command and workspace. A script invoked by that command can change. Prefer Allow once. Mode changes, session changes and disconnects clear grants. Explain leaves the request pending. Cancellation aborts model streaming and kills the foreground shell process group. Other existing tools finish their current call before cancellation is acknowledged. Completed writes remain on disk.
 - The write tool creates or replaces UTF-8 files in existing project directories. It rejects hidden paths, symlinks, several key file extensions, binary input and existing files over 256,000 bytes. Proposed content is limited to 128,000 UTF-16 units. The permission preview reports path, operation and line counts. Explain shows the content hash. The tool rechecks the original snapshot after approval.
 - `/diff` shows the latest approved write per file in the current process, including outside Git repositories. It uses Git's no-index diff on temporary before/after snapshots. It does not label working-tree edits or arbitrary shell effects as Orbit writes. The viewer accepts unified hunks, empty files, deletion hunks and textual rename/binary summaries. There are no dedicated rename or delete tools.
-- Visible model exchanges, recent notes and usage are stored under `~/.local/state/orbit/<workspace hash>/` with private file permissions. Set `ORBIT_HISTORY=0` to disable persistence. Resume restores visible messages and usage. Each new task gets a fresh repository index, up to eight preceding exchanges within a byte cap, and up to five prior notes. Raw tool transcripts, approvals, shell output and diffs are not persisted by Orbit. `/clear` only clears the display.
+- Visible model exchanges, recent notes and usage are stored under `~/.local/state/orbit/<workspace hash>/` with private file permissions. Set `ORBIT_HISTORY=0` to disable persistence. Resume restores visible messages and usage. Each local task gets a fresh repository index, up to eight preceding exchanges within a byte cap, and up to five prior notes. Raw tool transcripts, approvals, shell output and diffs are not persisted by Orbit. `/clear` only clears the display.
 
 ## Configuration and metrics
 
@@ -69,10 +69,20 @@ Set `ORBIT_TOOLS=1` before launch to enable Agent mode with approval-gated write
 | --- | --- |
 | `AGENT_BUDGET` | Configured context budget in tokens, default 32,000. The harness reserves space for output and safety margin. |
 | `AGENT_CACHE=1` | Enable the existing ephemeral cache breakpoint. |
-| `AGENT_WEB=1` | Enable the harness's optional Firecrawl tools. Requires `FIRECRAWL_API_KEY`. |
+| `AGENT_WEB` | Public reads default to on in Orbit. Use `0` or `false` to disable both web tools. |
+| `FIRECRAWL_API_KEY` | Enables `web_search`. Direct `web_fetch` and GitHub reads require no Firecrawl account. |
+| `GITHUB_TOKEN` | Optional GitHub API credential. Use a token restricted to reading public data. |
 | `ORBIT_USD_PER_MTOK` | Four comma-separated provider prices in USD per million tokens, ordered as ordinary input, output, cache read, cache creation. Leave unset when unknown. |
 
 The footer shows cumulative input including cache reads and writes, cumulative output, estimated cost and last request occupancy relative to the configured budget. Occupancy uses the latest input plus output. It is distinct from cumulative usage and may differ from provider capacity. A dash means unavailable. There is no provider price catalogue, dollar limit or standardized test reporter. Exit status alone never implies a passing test count. Cost covers reported model tokens only.
+
+## Public web tools
+
+Keep web settings in `~/.config/orbit/.env` alongside the AI Credits key, or use top-level `AGENT_WEB`, `FIRECRAWL_API_KEY` and `GITHUB_TOKEN` in `config.toml` in the same directory. Exported values take precedence, followed by the global .env, then TOML. Keep credential files private (0600). Check `orbit doctor` from any directory for registered tools and the live GitHub probe. A failed probe can mean DNS or network restrictions.
+
+Pure URL and explicit web research tasks skip workspace indexing, local tools, notes and previous dialogue. Provide the URL again for a self-contained follow-up. A URL starts with `web_fetch`, while a search starts with `web_search`. Mixed tasks retain local context and ask for approval before sending a query or URL. READ mode works without `ORBIT_TOOLS=1`. Search queries go to Firecrawl. GitHub profiles return public metadata, and selected repository URLs return README excerpts. Other pages are read directly without JavaScript. Dynamic sites may require a different public source.
+
+Each turn caches successful reads and searches, budgets 20 retrieval operations (a GitHub profile or repo typically uses two), and limits a fetch to 15 seconds, four redirects, 2 MB per response and 12,000 characters per excerpt. GitHub lists page by 100. Follow `nextOffset` for more text and `nextPage` for more repositories. Tool rows show payload bytes and duration. Model usage is accounted separately.
 
 ## Scrolling
 

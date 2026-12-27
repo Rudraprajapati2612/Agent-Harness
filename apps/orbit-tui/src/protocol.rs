@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     Initialize,
-    Diagnose,
+    Diagnose {
+        probe: bool,
+    },
     ChangeMode,
     Submit {
         id: u64,
@@ -69,6 +71,14 @@ pub struct Patch {
     pub removed: usize,
 }
 #[derive(Debug, Deserialize)]
+pub struct WebDiagnostics {
+    pub search: String,
+    pub fetch: String,
+    pub github: String,
+    pub firecrawl: String,
+    pub tools: String,
+}
+#[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Diagnostics {
@@ -77,6 +87,7 @@ pub enum Event {
         credential: String,
         workspace: String,
         permissions: String,
+        web: Option<WebDiagnostics>,
     },
     Ready {
         model: String,

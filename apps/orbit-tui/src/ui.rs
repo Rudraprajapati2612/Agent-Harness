@@ -520,8 +520,11 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                                 "Running tests"
                             }
                             Some("Run") => "Running command",
-                            Some("Read") => "Reading files",
-                            Some("Search") => "Searching",
+                            Some("Read" | "Read local") => "Reading files",
+                            Some("Search web") => "Searching web",
+                            Some("Fetch URL") => "Fetching URL",
+                            Some("Read remote") => "Reading remote content",
+                            Some("Search" | "Search code") => "Searching",
                             Some("Edit") => "Editing files",
                             Some("Create") => "Creating files",
                             Some(_) => "Exploring repository",

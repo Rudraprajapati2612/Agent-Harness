@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="orbit-integration-") as temp:
     reader.chmod(0o700)
     env = dict(HOME=temp, PATH=temp + ":" + os.environ["PATH"],
                XDG_CONFIG_HOME=str(root / "config"), WAYLAND_DISPLAY="stub",
-               TERM="xterm-256color", NO_COLOR="1", LANG="C.UTF-8")
+               TERM="xterm-256color", NO_COLOR="1", LANG="C.UTF-8", AGENT_WEB="0")
     key = b"offline-fixture"
     for name, manifest in [("non-git", None), ("rust", "Cargo.toml"), ("ts", "package.json")]:
         workspace = root / name
@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="orbit-integration-") as temp:
         report = cli("doctor")
         assert str(workspace).encode() in report and b"connected" in report
         assert b"missing" in report and b"run_command" not in report
+        assert b"Web fetch  Disabled" in report and b"Registered web tools  none" in report
     assert str(app.parents[1]).encode() in cli("doctor", cwd=app.parents[1])
     subprocess.run(["git","init","-q","-b","orbit-check"],cwd=workspace,check=True)
     (workspace / "input.txt").write_text("fixture value")

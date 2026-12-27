@@ -3,9 +3,41 @@
 let requestCount = 0;
 globalThis.fetch = Object.assign(
   async (_request: unknown, init?: RequestInit) => {
+    const web = process.env.ORBIT_FIXTURE_WEB === "1";
+    if (web && String(_request) === "https://api.firecrawl.dev/v2/search") {
+      if (
+        JSON.parse(String(init?.body)).query !== "agent benchmarks" ||
+        new Headers(init?.headers).get("authorization") !==
+          "Bearer fixture-search"
+      )
+        throw Error("Bad query or credential");
+      return Response.json({
+        success: true,
+        data: {
+          web: [{ title: "fixture evidence", url: "https://example.org/docs" }],
+        },
+      });
+    }
     const first = requestCount++ === 0;
     const body = JSON.parse(String(init?.body));
-    if (!first && !JSON.stringify(body.messages).includes("fixture value"))
+    if (web) {
+      const names = body.tools.map((t: any) => t.name);
+      if (
+        !names.includes("web_fetch") ||
+        !names.includes("web_search") ||
+        names.includes("read_file") ||
+        JSON.stringify(body).includes("fixture-search") ||
+        JSON.stringify(body).includes("Repository navigation") ||
+        (first && body.tool_choice?.name !== "web_search")
+      )
+        throw Error("Unexpected model request");
+    }
+    if (
+      !first &&
+      !JSON.stringify(body.messages).includes(
+        web ? "fixture evidence" : "fixture value",
+      )
+    )
       throw Error("Missing tool result");
     const events = [
       {
@@ -28,7 +60,12 @@ globalThis.fetch = Object.assign(
         type: "content_block_start",
         index: 0,
         content_block: first
-          ? { type: "tool_use", id: "read", name: "read_file", input: {} }
+          ? {
+              type: "tool_use",
+              id: "read",
+              name: web ? "web_search" : "read_file",
+              input: {},
+            }
           : { type: "text", text: "" },
       },
       {
@@ -37,7 +74,9 @@ globalThis.fetch = Object.assign(
         delta: first
           ? {
               type: "input_json_delta",
-              partial_json: JSON.stringify({ path: "input.txt" }),
+              partial_json: JSON.stringify(
+                web ? { query: "agent benchmarks" } : { path: "input.txt" },
+              ),
             }
           : { type: "text_delta", text: "Visible answer" },
       },

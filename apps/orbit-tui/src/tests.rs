@@ -740,3 +740,65 @@ fn many_turns_and_expanded_multiline_tool_output() {
     assert!(render(&mut a, 80, 24).1.contains("review 0 "));
     assert_eq!(a.chat.scroll.offset, 0);
 }
+
+#[test]
+fn web_events_remain_visible_and_distinct_from_local_exploration() {
+    let mut a = app();
+    key(&mut a, Enter);
+    for (op, target, detail, ok) in [
+        ("Search code", "AGENT_WEB", "0.01s", true),
+        ("Read local", "README.md", "0.01s", true),
+        (
+            "Search web",
+            "agent evaluations",
+            "2 results · 320 B · 0.51s",
+            true,
+        ),
+        (
+            "Fetch URL",
+            "github.com/example",
+            "GitHub profile · 450 B · 0.23s",
+            true,
+        ),
+        (
+            "Read remote",
+            "github.com/example/project",
+            "GitHub API rate limit reached.",
+            false,
+        ),
+    ] {
+        event(
+            &mut a,
+            Event::Tool {
+                call: op.into(),
+                op: op.into(),
+                target: target.into(),
+            },
+        );
+        if op == "Search web" {
+            assert!(render(&mut a, 120, 40).1.contains("Searching web"));
+        }
+        event(
+            &mut a,
+            Event::Result {
+                call: op.into(),
+                ok,
+                detail: detail.into(),
+            },
+        );
+    }
+    key(&mut a, Tab);
+    let (_, text) = render(&mut a, 120, 40);
+    for label in [
+        "Search code AGENT_WEB",
+        "Read local README.md",
+        "✓ Search web",
+        "2 results · 320 B",
+        "Fetch URL",
+        "GitHub profile",
+        "✗ Read remote",
+        "rate limit reached",
+    ] {
+        assert!(text.contains(label), "{label}");
+    }
+}

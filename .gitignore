@@ -37,3 +37,4 @@ yarn-error.log*
 .DS_Store
 *.pem
 /apps/anthropic/FuturePlan/
+/apps/Terminal-Ui-reference/
