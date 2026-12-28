@@ -8,8 +8,8 @@ function searchTool(kind: "files" | "content") {
     name: "search_" + kind,
     description:
       (kind === "files"
-        ? "Find indexed text files by case-insensitive path substring."
-        : "Find exact case-sensitive code or text. Each hit gives a line and a UTF-16 offset for read_files.") +
+        ? "Find indexed text files and documents by case-insensitive path substring."
+        : "Find literal text in plain text files only. Use read_file for PDF and Office contents. Hits include a line and UTF-16 offset.") +
       " Optional path restricts search to a relative file or directory. Use nextOffset to page through matches.",
     schema: z.object({
       query: z

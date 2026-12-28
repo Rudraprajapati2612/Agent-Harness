@@ -1,5 +1,6 @@
 import { readFile, stat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { isDocument } from "../tools/filesystem/document";
 import { safePath } from "../tools/filesystem/safe_path";
 
 const MAX_FILES = 3000;
@@ -81,6 +82,11 @@ export class RepositoryIndex {
         const full = await safePath(index.root, file);
         const info = await stat(full);
         if (!info.isFile()) continue;
+        // Make documents discoverable without parsing every file at startup.
+        if (isDocument(full)) {
+          index.documents.push({ path: file, text: "", symbols: [] });
+          continue;
+        }
         if (info.size > MAX_FILE_BYTES || bytes + info.size > MAX_BYTES) {
           index.limited = true;
           continue;

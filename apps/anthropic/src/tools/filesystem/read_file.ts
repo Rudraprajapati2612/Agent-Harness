@@ -1,20 +1,19 @@
 import { z } from "zod";
-import { readFile } from "node:fs/promises";
 import { defineTool } from "../core/define-tool";
 import type { ToolContext } from "../core/types";
-import { safePath } from "./safe_path";
+import { readText } from "./document";
 
 const read = defineTool({
   name: "read_file",
   description:
-    "Read a project file. Pass offset and limit to page through text. Offsets are zero-based UTF-16 units. Use nextOffset to continue.",
+    "Read one workspace file as text, including PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, Markdown and code. Pass offset and limit to page through text. Offsets are zero-based UTF-16 units. Use nextOffset to continue.",
   schema: z.object({
     path: z.string().min(1),
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(2).max(12000).default(12000),
   }),
   async execute({ path, offset, limit }, { root }) {
-    const text = await readFile(await safePath(root, path), "utf8");
+    const text = await readText(root, path);
     if (offset > text.length) throw new Error("Offset exceeds file length");
     let end = Math.min(text.length, offset + limit);
     // Avoid splitting a supplementary character between consecutive pages.
@@ -44,7 +43,7 @@ export const readfileTool = {
       .strict()
       .safeParse(input);
     if (legacy.success)
-      return readFile(await safePath(context.root, legacy.data.path), "utf8");
+      return readText(context.root, legacy.data.path);
     return read.execute(input, context);
   },
 };

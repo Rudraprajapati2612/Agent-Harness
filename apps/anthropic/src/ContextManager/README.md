@@ -35,6 +35,10 @@ execution. Each task has a separate `AgentState` and `SessionMemory`.
   to continue. The old string-returning API still accepts `read_files`.
 - `search_files` matches partial paths. `search_content` finds literal text
   and returns line numbers, offsets and excerpts. Search cursors count hits.
+  PDF, Word (.doc and .docx), Excel, PowerPoint, OpenDocument, RTF and EPUB
+  are indexed by path only. Use `read_file` to extract their text locally
+  (64 MiB input limit). Image-only scans may require OCR. Markdown and other
+  UTF-8 files are read directly. Use `list_files` for unindexed directories.
   The initialization index excludes ignored, hidden, binary, dependency, log
   and benchmark files. It covers up to 3,000 files, 1 MiB each, 16 MiB total.
   Search filters do not restrict direct reads. Start a fresh task after changes.
