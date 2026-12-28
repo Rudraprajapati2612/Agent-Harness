@@ -54,6 +54,8 @@ export async function executeCall(
           : "Tool failed. Check the tool name, access and input.",
     );
   }
+  if (name === "write_file" || name === "run_command")
+    context.evidence?.invalidate();
   return {
     id,
     name,

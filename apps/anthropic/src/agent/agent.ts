@@ -106,6 +106,7 @@ export async function runAgent({
       try {
         response = await send(req);
       } catch (error) {
+        if (error instanceof BudgetExceeded) throw error;
         const failure = {
           turn,
           message: "Model request failed",

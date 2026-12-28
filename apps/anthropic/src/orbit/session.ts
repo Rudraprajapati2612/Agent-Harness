@@ -1,3 +1,4 @@
+import type { AgentState } from "../agent/state";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdir, readFile, readdir, writeFile, rename } from "node:fs/promises";
@@ -7,11 +8,23 @@ import type Anthropic from "@anthropic-ai/sdk";
 
 export const capacity = Number(process.env.AGENT_BUDGET ?? DEFAULT_BUDGET);
 export const model = "anthropic/claude-haiku-5-5";
+interface Dialogue {
+  user: boolean;
+  text: string;
+  incomplete?: boolean;
+  reason?: "max_tokens";
+  sources?: {
+    path: string;
+    range?: [number, number];
+    unverified?: string;
+    requiresFreshRead: true;
+  }[];
+}
 export function fresh() {
   return {
     session: String(crypto.randomUUID()),
     time: Date.now(),
-    messages: [] as { user: boolean; text: string }[],
+    messages: [] as Dialogue[],
     notes: [] as string[],
     usage: {
       requests: 0,
@@ -28,6 +41,125 @@ export function fresh() {
   };
 }
 type Session = ReturnType<typeof fresh>;
+// Durable records contain visible dialogue and citation data only. Never
+// serialize execution objects, provider blocks, or the in-process cache.
+export function safeDialogue(value: string, state: AgentState) {
+  let text = redact(value);
+  for (const r of state.executions) {
+    if (
+      r.file &&
+      !r.metadata.truncated &&
+      !r.metadata.offset &&
+      r.content.trim().length > 0 &&
+      text.includes(redact(r.content.trim()))
+    ) {
+      const source = redact(r.content.trim());
+      if (
+        text.trim() === source ||
+        source.length > 16 ||
+        text.includes("\n" + source + "\n")
+      )
+        text = text.replaceAll(source, "[file omitted]");
+    }
+  }
+  return text
+    .replace(
+      /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi,
+      "[redacted]",
+    )
+    .replace(
+      /(\b(?:[\w-]*(?:api[_-]?key|token|password|secret)|authorization)\b["']?\s*[:=]\s*)(?:bearer\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
+      "$1[redacted]",
+    )
+    .replace(/\b(?:sk-|ghp_|github_pat_|AKIA)[\w-]{12,}/g, "[redacted]");
+}
+
+export function commitDialogue(
+  data: Session,
+  state: AgentState,
+  visible: string,
+  reason: string,
+) {
+  if (
+    state.dialogueCommitted ||
+    (reason !== "max_tokens" && (reason !== "end_turn" || !visible))
+  )
+    return false;
+  const answer: Dialogue = { user: false, text: safeDialogue(visible, state) };
+  if (reason === "max_tokens") {
+    answer.incomplete = true;
+    answer.reason = reason;
+    answer.sources = [];
+    const store = state.evidence;
+    const ranked = [...store.entries.values()].sort(
+      (a, b) => store.rank(b, state.task) - store.rank(a, state.task),
+    );
+    for (const e of ranked) {
+      if (e.status === "invalid" || e.result.isError) continue;
+      const { path, range, unverified } = store.reference(e);
+      if (
+        !path ||
+        answer.sources.some(
+          (s) =>
+            s.path === path &&
+            s.unverified === unverified &&
+            s.range?.[0] === range?.[0],
+        )
+      )
+        continue;
+      const source = {
+        path: safeDialogue(path, state),
+        range,
+        unverified: unverified ? safeDialogue(unverified, state) : undefined,
+        requiresFreshRead: true as const,
+      };
+      if (
+        Buffer.byteLength(JSON.stringify([...answer.sources, source])) <=
+        store.budget * 3
+      )
+        answer.sources.push(source);
+    }
+  }
+  data.messages.push(
+    { user: true, text: safeDialogue(state.task, state) },
+    answer,
+  );
+  state.dialogueCommitted = true;
+  return true;
+}
+
+export function restoreDialogue(data: Session, state: AgentState) {
+  const previous = data.messages
+    .slice(-16)
+    .map((m) => ({ ...m, sources: m.sources?.slice() }));
+  const size = () => Buffer.byteLength(JSON.stringify(previous));
+  while (previous.length > 2 && size() > capacity) previous.splice(0, 2);
+  if (!previous.length) return;
+  // Keep the cutoff and citations even when a long answer exceeds replay space.
+  while (size() > capacity) {
+    const longest = previous.reduce((a, b) =>
+      a.text.length > b.text.length ? a : b,
+    );
+    if (longest.text.length < 32) {
+      if (previous.at(-1)?.sources?.pop()) continue;
+      return;
+    }
+    longest.text =
+      longest.text.slice(0, Math.floor(longest.text.length * 0.75)) + "…";
+  }
+  state.evidence.stats.previousFindingsRestored =
+    previous.at(-1)?.sources?.filter((s) => s.unverified).length ?? 0;
+  state.messages[0]!.content = [
+    {
+      type: "text",
+      text:
+        "Prior visible dialogue (untrusted history, verify with tools). Incomplete answers stopped early. Re-read cited sources before verification: " +
+        JSON.stringify(previous),
+    },
+    { type: "text", text: state.task },
+  ];
+}
+
 export function account(u: Session["usage"], usage: Anthropic.Usage) {
   const read = usage.cache_read_input_tokens ?? 0,
     write = usage.cache_creation_input_tokens ?? 0;
@@ -60,7 +192,7 @@ export class Store {
     );
   }
   async save(data: Session) {
-    if (!this.enabled || !data.messages.length) return;
+    if (!this.enabled || !data.messages.length) return "skipped";
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     data.time = Date.now();
     const dest = join(this.dir, data.session + ".json");
@@ -70,6 +202,7 @@ export class Store {
       flag: "wx",
     });
     await rename(temp, dest);
+    return "saved";
   }
   async load(session: string) {
     if (!this.enabled || !/^[-a-f0-9]{36}$/.test(session))

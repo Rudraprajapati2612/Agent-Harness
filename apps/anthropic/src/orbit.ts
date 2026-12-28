@@ -1,3 +1,11 @@
+import {
+  BudgetExceeded,
+  estimateTokens,
+  OUTPUT_TOKENS,
+} from "./ContextManager/budget";
+import { EvidenceStore } from "./memory/evidence";
+import { PageCache } from "./memory/pages";
+import type { AgentState } from "./agent/state";
 import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
@@ -8,13 +16,23 @@ import { orbitRegistry, intent, webConfig, diagnostics } from "./orbit/web";
 import { WebError, publicURL } from "./tools/web_search/http";
 import { executeCall } from "./tools/core/executor";
 import { Gate, actions, type Patch } from "./orbit/actions";
-import { account, capacity, fresh, model, Store } from "./orbit/session";
+import {
+  account,
+  capacity,
+  fresh,
+  model,
+  Store,
+  commitDialogue,
+  restoreDialogue,
+  safeDialogue,
+} from "./orbit/session";
 
 import { credentials, credentialFile } from "./orbit/credentials";
 
 const root = await realpath(process.env.ORBIT_ROOT ?? process.cwd());
 const store = new Store(root);
 let session = fresh();
+let evidence = new EvidenceStore(new PageCache(root));
 const gate = new Gate();
 const patches = new Map<string, Patch>();
 const toolsEnabled = process.env.ORBIT_TOOLS === "1";
@@ -98,7 +116,8 @@ async function turn(id: number, text: string, signal: AbortSignal) {
     registry.register(write);
   }
   let visible = "";
-  const previous = external ? [] : session.messages.slice(-16);
+  let state: AgentState | undefined;
+  let incomplete = false;
   const changed = new Set<string>();
   let modelStarted = false;
   let rejected = false;
@@ -123,6 +142,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         { id: call, name: "run_command", input: { command } },
         registry,
       );
+      evidence.invalidate();
       if (r.isError) {
         emit({ type: "result", call, ok: false, detail: "Denied or failed" });
         end = {
@@ -195,35 +215,40 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       authToken: process.env.AICREDITS_API_KEY,
       maxRetries: 0,
     });
-    const manager = await ContextManager.initialize({
+    function adapt(request: Anthropic.MessageCreateParamsNonStreaming) {
+      if (external && !manager.state.stops.length)
+        request.tool_choice = {
+          type: "tool",
+          name: routing.url ? "web_fetch" : "web_search",
+          disable_parallel_tool_use: true,
+        };
+      if (writable && !external && typeof request.system === "string")
+        request.system = request.system.replace(
+          "You can read the project but cannot change or run it.",
+          "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
+        );
+      return request;
+    }
+    const manager: ContextManager = await ContextManager.initialize({
       root,
       task: text,
       external,
       memory: !external,
       cache: process.env.AGENT_CACHE === "1",
       budget: capacity,
+      measure: (request) =>
+        estimateTokens({
+          ...adapt({ model, max_tokens: OUTPUT_TOKENS, ...request }),
+          stream: true,
+        }),
+      evidence: external ? undefined : evidence,
       registry,
     });
     if (!external)
       for (const note of session.notes.slice(-5))
         manager.state.memory.add(note, []);
-    // Preserve the manager's invariant that the current task comes first
-    // and that every later pair is an assistant/tool-result exchange.
-    while (
-      previous.length &&
-      Buffer.byteLength(JSON.stringify(previous)) > capacity
-    )
-      previous.splice(0, 2);
-    if (previous.length)
-      manager.state.messages[0]!.content = [
-        {
-          type: "text",
-          text:
-            "Prior visible dialogue (untrusted history, verify with tools): " +
-            JSON.stringify(previous),
-        },
-        { type: "text", text },
-      ];
+    state = manager.state;
+    if (!external) restoreDialogue(session, state);
     const costBefore = u.cost ?? 0;
     const result = await runAgent({
       root,
@@ -308,17 +333,15 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       },
       async send(request) {
         signal.throwIfAborted();
-        if (external && !manager.state.stops.length)
-          request.tool_choice = {
-            type: "tool",
-            name: routing.url ? "web_fetch" : "web_search",
-            disable_parallel_tool_use: true,
-          };
-        if (writable && !external && typeof request.system === "string")
-          request.system = request.system.replace(
-            "You can read the project but cannot change or run it.",
-            "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
-          );
+        const prepared = JSON.parse(
+          redact(JSON.stringify(adapt({ ...request }))),
+        );
+        const report = manager.state.budgets.at(-1);
+        if (report) {
+          report.estimatedInput = estimateTokens({ ...prepared, stream: true });
+          if (report.estimatedInput > report.availableInput)
+            throw new BudgetExceeded(report);
+        }
         const message = crypto.randomUUID();
         if (visible) visible += "\n\n";
         modelStarted = true;
@@ -346,10 +369,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
             emit({ type: "delta", message, text });
           }
         };
-        const stream = client.messages.stream(
-          { ...JSON.parse(redact(JSON.stringify(request))), model },
-          { signal },
-        );
+        const stream = client.messages.stream(prepared, { signal });
         // Suppress claims about a remote task until a real result is available.
         const evidenced =
           !external ||
@@ -375,7 +395,16 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       },
     });
     if (!external)
-      session.notes = manager.state.memory.notes.map((n) => n.text).slice(-20);
+      session.notes = manager.state.memory.notes
+        .slice(-20)
+        .map((n) => safeDialogue(n.text, manager.state));
+    if (result.reason === "max_tokens")
+      incomplete = commitDialogue(
+        session,
+        result.state,
+        visible,
+        result.reason,
+      );
     if (result.reason !== "end_turn") {
       end = { type: "error", text: "Agent stopped · " + result.reason };
       return;
@@ -394,11 +423,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       };
       return;
     }
-    if (visible)
-      session.messages.push(
-        { user: true, text: redact(text) },
-        { user: false, text: visible },
-      );
+    commitDialogue(session, result.state, visible, result.reason);
     const files = [...patches.values()].filter((f) => changed.has(f.path));
     const changes = files.length
       ? files.length +
@@ -433,12 +458,23 @@ async function turn(id: number, text: string, signal: AbortSignal) {
     u.seconds += elapsed();
     emit({ type: "usage", usage: u });
     emit({ type: "memory", notes: session.notes });
-    await store.save(session).catch(() =>
+    const persistence = await store.save(session).catch(() => {
       send({
         type: "error",
         text: "Session could not be saved. Check storage permissions.",
-      }),
-    );
+      });
+      return "failed";
+    });
+    if (process.env.ORBIT_CONTEXT_DIAGNOSTICS === "1")
+      console.error(
+        JSON.stringify({
+          id,
+          ...state?.evidence.stats,
+          persistence,
+          incompleteSaved: Number(incomplete && persistence === "saved"),
+        }),
+      );
+    evidence.finishTask();
     if (!closed && session.messages.length) await ready();
     active = undefined;
     emit(signal.aborted ? { type: "cancelled" } : end);
@@ -526,6 +562,7 @@ try {
       gate.reset();
       patches.clear();
       session = data;
+      evidence = new EvidenceStore(new PageCache(root));
       send({ type: "history", messages: data.messages });
       await ready();
       continue;

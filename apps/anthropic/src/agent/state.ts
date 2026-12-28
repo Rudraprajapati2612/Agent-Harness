@@ -1,3 +1,4 @@
+import { EvidenceStore } from "../memory/evidence";
 import { SessionMemory } from "../memory/session";
 import type { BudgetReport } from "../ContextManager/budget";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -9,6 +10,7 @@ export type ResponseRecord = Pick<
 > & { usage?: Partial<Anthropic.Usage> };
 
 export class AgentState {
+  dialogueCommitted = false;
   readonly memory = new SessionMemory();
   readonly budgets: BudgetReport[] = [];
   readonly sessionId = crypto.randomUUID();
@@ -31,6 +33,7 @@ export class AgentState {
   constructor(
     readonly task: string,
     readonly memoryEnabled = true,
+    readonly evidence = new EvidenceStore(),
   ) {
     this.messages = [{ role: "user", content: task }];
   }
@@ -44,6 +47,7 @@ export class AgentState {
   recordAssistant(response: ResponseRecord) {
     this.assertReady();
     const content = structuredClone(response.content);
+    for (const b of content) if (b.type === "text") this.evidence.link(b.text);
     this.pending = content.filter((block) => block.type === "tool_use");
     this.messages.push({ role: "assistant", content });
     this.stops.push(response.stop_reason);
@@ -113,6 +117,11 @@ export class AgentState {
             : JSON.stringify({ content, metadata }),
       };
     });
+    ordered.forEach((r, i) =>
+      this.evidence.register(r, turn, blocks[i]!.content as string, this.task),
+    );
+    for (const n of this.memory.notes)
+      if (n.evidence.length) this.evidence.link(n.text, n.evidence);
     this.messages.push({ role: "user", content: blocks });
     this.pending = [];
     return structuredClone(blocks);

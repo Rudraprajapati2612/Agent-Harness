@@ -1,4 +1,11 @@
-import { fitContext, DEFAULT_BUDGET, BudgetExceeded } from "./budget";
+import { EvidenceStore } from "../memory/evidence";
+import { PageCache } from "../memory/pages";
+import {
+  type RequestContext,
+  fitContext,
+  DEFAULT_BUDGET,
+  BudgetExceeded,
+} from "./budget";
 import type Anthropic from "@anthropic-ai/sdk";
 import { buildSystemPrompt } from "../contex";
 import { RepositoryIndex } from "../retrieval/repository";
@@ -22,9 +29,11 @@ export class ContextManager {
     private readonly cache: boolean,
     memory: boolean,
     private readonly external: boolean,
+    evidence: EvidenceStore,
+    private readonly measure?: (request: RequestContext) => number,
   ) {
     this.map = repository.map();
-    this.state = new AgentState(task, memory);
+    this.state = new AgentState(task, memory, evidence);
   }
 
   static async initialize({
@@ -34,6 +43,8 @@ export class ContextManager {
     external = false,
     budget = DEFAULT_BUDGET,
     cache = false,
+    evidence,
+    measure,
     registry = createRegistry({ web: false, memory }),
   }: {
     root: string;
@@ -43,6 +54,8 @@ export class ContextManager {
     external?: boolean;
     budget?: number | false;
     cache?: boolean;
+    evidence?: EvidenceStore;
+    measure?: (request: RequestContext) => number;
   }) {
     const [base, repository] = await Promise.all([
       external
@@ -50,6 +63,8 @@ export class ContextManager {
         : buildSystemPrompt(root),
       RepositoryIndex.create(root, !external),
     ]);
+    if (evidence?.cache && evidence.cache.root !== repository.root)
+      throw Error("Repository root mismatch");
     const system = !registry.list().includes("web_fetch")
       ? base
       : base +
@@ -70,12 +85,15 @@ export class ContextManager {
       cache,
       memory,
       external,
+      evidence ?? new EvidenceStore(new PageCache(repository.root)),
+      measure,
     );
   }
 
   get toolContext() {
     return {
       root: this.repository.root,
+      evidence: this.state.evidence,
       repository: this.repository,
       memory: this.state.memoryEnabled ? this.state.memory : undefined,
     };
@@ -151,12 +169,16 @@ export class ContextManager {
       tools: structuredClone(this.registry.getDefinitions()),
       messages,
     };
-    if (this.budget !== false) {
+    if (this.budget === false) {
+      // Even unbudgeted evaluation must suppress stale and duplicate pages.
+      fitContext(request, this.state, Number.MAX_SAFE_INTEGER);
+    } else {
       try {
         this.state.budgets[this.state.stops.length] = fitContext(
           request,
           this.state,
           this.budget,
+          this.measure,
         );
       } catch (error) {
         if (error instanceof BudgetExceeded)

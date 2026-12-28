@@ -18,8 +18,24 @@ globalThis.fetch = Object.assign(
         },
       });
     }
+    const cutoff = process.env.ORBIT_FIXTURE_CUTOFF === "1";
     const first = requestCount++ === 0;
     const body = JSON.parse(String(init?.body));
+    if (cutoff && requestCount === 3) {
+      const history = JSON.stringify(body.messages);
+      for (const marker of [
+        "incomplete",
+        "max_tokens",
+        "input.txt:1",
+        "requiresFreshRead",
+      ])
+        if (!history.includes(marker)) throw Error("Missing partial history");
+      if (
+        history.includes("fixture value") ||
+        history.includes("duplicateReads")
+      )
+        throw Error("Unexpected replay");
+    }
     if (web) {
       const names = body.tools.map((t: any) => t.name);
       if (
@@ -34,6 +50,7 @@ globalThis.fetch = Object.assign(
     }
     if (
       !first &&
+      requestCount === 2 &&
       !JSON.stringify(body.messages).includes(
         web ? "fixture evidence" : "fixture value",
       )
@@ -78,13 +95,23 @@ globalThis.fetch = Object.assign(
                 web ? { query: "agent benchmarks" } : { path: "input.txt" },
               ),
             }
-          : { type: "text_delta", text: "Visible answer" },
+          : {
+              type: "text_delta",
+              text:
+                cutoff && requestCount === 2
+                  ? "input.txt:1 partial claim"
+                  : "Visible answer",
+            },
       },
       { type: "content_block_stop", index: 0 },
       {
         type: "message_delta",
         delta: {
-          stop_reason: first ? "tool_use" : "end_turn",
+          stop_reason: first
+            ? "tool_use"
+            : cutoff && requestCount === 2
+              ? "max_tokens"
+              : "end_turn",
           stop_sequence: null,
         },
         usage: { output_tokens: 5 },

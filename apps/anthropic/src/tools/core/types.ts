@@ -4,11 +4,13 @@ import type { RepositoryIndex } from "../../retrieval/repository";
 
 export interface ToolContext {
   root: string;
+  evidence?: import("../../memory/evidence").EvidenceStore;
   memory?: SessionMemory;
   repository?: RepositoryIndex;
 }
 
 export interface ToolResult {
+  file?: import("../../memory/pages").FilePage;
   content: string;
   metadata: {
     source?: string;

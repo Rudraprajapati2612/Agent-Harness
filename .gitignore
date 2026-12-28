@@ -38,3 +38,4 @@ yarn-error.log*
 *.pem
 /apps/anthropic/FuturePlan/
 /apps/Terminal-Ui-reference/
+/diagnostics
