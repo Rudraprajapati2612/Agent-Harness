@@ -802,3 +802,17 @@ fn web_events_remain_visible_and_distinct_from_local_exploration() {
         assert!(text.contains(label), "{label}");
     }
 }
+
+#[test]
+fn rejected_request_shows_input_allowance_separately_from_last_usage() {
+    let mut a = app();
+    a.usage =
+        serde_json::from_str(r#"{"capacity":32000,"used":8960,"rejected":[30582,26880]}"#).unwrap();
+    let screen = render(&mut a, 80, 24).1;
+    assert!(screen.contains("rejected 30582/26880"));
+    assert!(!screen.contains("ctx 28%"));
+    a.view = View::Stats;
+    let stats = render(&mut a, 120, 40).1;
+    assert!(stats.contains("30582 / 26880"));
+    assert!(stats.contains("8960"));
+}

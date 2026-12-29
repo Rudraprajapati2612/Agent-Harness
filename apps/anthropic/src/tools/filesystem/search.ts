@@ -32,7 +32,12 @@ function searchTool(kind: "files" | "content") {
         .replace(/\/$/, "");
       const matches: Match[] = [];
       let count = 0;
-      for (const hit of index.search(kind, query, scope)) {
+      for (const hit of index.search(
+        kind,
+        query,
+        scope,
+        context.config?.filter,
+      )) {
         if (count++ < offset) continue;
         matches.push(hit);
         if (matches.length > limit) break;
@@ -40,7 +45,11 @@ function searchTool(kind: "files" | "content") {
       const truncated = matches.length > limit;
       if (truncated) matches.pop();
       return {
-        content: JSON.stringify(matches),
+        content: JSON.stringify(
+          context.config?.lines
+            ? matches.map(({ offset, ...hit }) => hit)
+            : matches,
+        ),
         metadata: {
           sources: [...new Set(matches.map((hit) => hit.path))],
           retrievable: true,

@@ -1,0 +1,61 @@
+export const MODEL = "anthropic/claude-haiku-5.5";
+export const GATEWAY = "https://api.aicredits.in";
+export const DEFAULT_BUDGET = 32000;
+export const OUTPUT_TOKENS = 4096;
+type Env = Record<string, string | undefined>;
+
+// The catalog may use another identifier. Never infer limits across aliases.
+export function contextConfig(env: Env = process.env) {
+  const flag = (key: string) => env["ORBIT_" + key] === "1";
+  function number(key: string, fallback: number) {
+    const n = Number(env[key] ?? fallback);
+    if (!Number.isSafeInteger(n) || n <= 0)
+      throw new RangeError("Invalid " + key);
+    return n;
+  }
+  const watermark = number("ORBIT_CONTEXT_WATERMARK_PERCENT", 90);
+  if (watermark > 100) throw RangeError("Invalid context watermark");
+  const expanded = flag("EXPANDED_CONTEXT");
+  const window = number("AGENT_BUDGET", expanded ? 65536 : DEFAULT_BUDGET);
+  const output = number(
+    "ORBIT_OUTPUT_TOKENS",
+    flag("EXPANDED_OUTPUT") ? 8192 : OUTPUT_TOKENS,
+  );
+  const margin = number("ORBIT_SAFETY_MARGIN", expanded ? 2048 : 1024);
+  const verified =
+    env.ORBIT_VERIFIED_ROUTE === GATEWAY + "/v1/messages#" + MODEL;
+  const maxWindow = verified
+    ? number("ORBIT_VERIFIED_WINDOW", DEFAULT_BUDGET)
+    : DEFAULT_BUDGET;
+  const maxOutput = verified
+    ? number("ORBIT_VERIFIED_OUTPUT", OUTPUT_TOKENS)
+    : OUTPUT_TOKENS;
+  if (window > maxWindow || output > maxOutput)
+    throw new RangeError(
+      "Requested budget exceeds confirmed gateway limits for " + MODEL,
+    );
+  if (window <= output + margin)
+    throw new RangeError("No input budget after output and safety reserves");
+  return {
+    expandedContext: expanded,
+    expandedOutput: flag("EXPANDED_OUTPUT"),
+    watermark,
+    maxResets: number("ORBIT_MAX_CONTEXT_RESETS", 3),
+    window,
+    output,
+    margin,
+    maxWindow,
+    maxOutput,
+    input: window - output - margin,
+    dynamic: flag("DYNAMIC_CONTEXT"),
+    relevance: flag("RELEVANCE"),
+    filter: flag("FILTER_TOOLS"),
+    lines: flag("LINE_READS"),
+    diagnostics: flag("CONTEXT_DIAGNOSTICS"),
+    page: number("ORBIT_PAGE_TOKENS", 2000),
+    range: number("ORBIT_RANGE_TOKENS", 4000),
+    costWeight: number("ORBIT_COST_WEIGHT", 3),
+    matchWeight: number("ORBIT_MATCH_WEIGHT", 40),
+  };
+}
+export type ContextConfig = ReturnType<typeof contextConfig>;

@@ -2,7 +2,7 @@ import { page } from "../../memory/pages";
 import { z } from "zod";
 import { defineTool } from "../core/define-tool";
 import type { ToolContext } from "../core/types";
-import { readText } from "./document";
+import { readText, FileReadError } from "./document";
 
 const read = defineTool({
   name: "read_file",
@@ -37,3 +37,38 @@ export const readfileTool = {
     return read.execute(input, context);
   },
 };
+
+export const lineReadTool = defineTool({
+  name: "read_file",
+  description:
+    "Read workspace text or documents. Default offset is line 1. limit counts whole lines. Omit limit for a bounded page, continue at nextOffset. For very long lines use unit=utf16 (zero-based characters). fresh bypasses cache.",
+  schema: z.object({
+    path: z.string().min(1),
+    offset: z.number().int().nonnegative().optional(),
+    limit: z.number().int().positive().optional(),
+    fresh: z.boolean().optional(),
+    unit: z.enum(["lines", "utf16"]).optional(),
+  }),
+  async execute(input, context) {
+    if ((context.pageBudget ?? 1) < 1)
+      throw new FileReadError(
+        "Batch budget exhausted. Request this page separately.",
+      );
+    if (input.unit === "utf16") return read.executeResult(input, context);
+    if (!context.evidence || !context.config)
+      throw Error("Missing line context");
+    const offset = input.offset ?? 1,
+      explicit = input.limit !== undefined;
+    if (offset < 1) throw new FileReadError("Line offsets begin at 1.");
+    const tokens = Math.min(
+      explicit ? context.config.range : context.config.page,
+      context.pageBudget ?? context.config.input,
+    );
+    return context.evidence.read(context.root, {
+      ...input,
+      offset,
+      limit: input.limit ?? 0,
+      lines: { explicit, tokens },
+    });
+  },
+});

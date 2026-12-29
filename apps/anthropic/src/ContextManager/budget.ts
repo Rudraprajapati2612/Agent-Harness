@@ -1,9 +1,9 @@
+import { formatResult } from "../tools/core/format";
+import { protectedGroup, type Selection } from "./assembler";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentState } from "../agent/state";
 
-export const OUTPUT_TOKENS = 4096;
-export const DEFAULT_BUDGET = 32000;
-const SAFETY_MARGIN = 1024;
+export { OUTPUT_TOKENS, DEFAULT_BUDGET } from "./config";
 
 export type RequestContext = {
   system: string;
@@ -21,13 +21,22 @@ export interface BudgetReport {
 // Local estimate, not the provider's tokenizer. Include schemas, block overhead
 // and non-ASCII bytes. Actual billed usage is tracked separately in AgentState.
 export function estimateTokens(
-  request: RequestContext | Anthropic.MessageCreateParamsStreaming,
+  request: RequestContext | Anthropic.MessageCreateParams,
 ) {
   return Math.ceil(Buffer.byteLength(JSON.stringify(request), "utf8") / 3);
 }
 
 export class BudgetExceeded extends Error {
-  constructor(readonly report: BudgetReport) {
+  constructor(
+    readonly report: BudgetReport,
+    readonly guard:
+      | "initial"
+      | "append"
+      | "standalone"
+      | "redacted"
+      | "checkpoint" = "initial",
+    public request?: RequestContext,
+  ) {
     super("Context budget cannot fit the task and latest tool exchange");
   }
 }
@@ -39,17 +48,25 @@ export function fitContext(
   state: AgentState,
   budget: number,
   measure: (request: RequestContext) => number = estimateTokens,
+  selection?: Selection,
 ): BudgetReport {
-  if (!Number.isSafeInteger(budget) || budget <= OUTPUT_TOKENS + SAFETY_MARGIN)
+  if (
+    !Number.isSafeInteger(budget) ||
+    budget <= state.config.output + state.config.margin
+  )
     throw new RangeError("Invalid context budget");
   const report = {
-    availableInput: budget - OUTPUT_TOKENS - SAFETY_MARGIN,
+    availableInput: budget - state.config.output - state.config.margin,
     estimatedInput: 0,
     pruned: 0,
     compacted: 0,
   };
   const { messages } = request;
   const store = state.evidence;
+  const rank = (id: string) =>
+    state.config.relevance && selection
+      ? (selection.ranks.get(id)?.score ?? 0)
+      : store.rank(store.entries.get(id)!, state.task);
   const pinned = new Set(state.memory.notes.flatMap((n) => n.evidence));
   type Block = Anthropic.ToolResultBlockParam;
   const full = new Map<Block, string>();
@@ -72,8 +89,7 @@ export function fitContext(
       continue;
     }
     if (e.key && b.content.startsWith('{"unchanged":')) {
-      const { content, metadata } = e.result;
-      b.content = JSON.stringify({ content, metadata });
+      b.content = formatResult(e.result, state.config);
     }
     if (
       b.content === omitted ||
@@ -99,6 +115,17 @@ export function fitContext(
   }
   const fits = () =>
     (report.estimatedInput = measure(request)) <= report.availableInput;
+  if (selection?.optional.size && !fits()) {
+    for (const m of [...messages].reverse()) {
+      if (
+        !Array.isArray(m.content) ||
+        !m.content.some((b) => selection.optional.has(b))
+      )
+        continue;
+      m.content = m.content.filter((b) => !selection.optional.has(b));
+      if (fits()) break;
+    }
+  }
   const latest = messages.at(-1)!.content;
   const candidates = [...full.keys()].filter((b) => {
     const e = entry(b)!;
@@ -111,10 +138,7 @@ export function fitContext(
       b.content === full.get(b)
     );
   });
-  candidates.sort(
-    (a, b) =>
-      store.rank(entry(a)!, state.task) - store.rank(entry(b)!, state.task),
-  );
+  candidates.sort((a, b) => rank(a.tool_use_id) - rank(b.tool_use_id));
   for (const b of candidates) {
     if (fits()) break;
     hidden.add(b.tool_use_id);
@@ -122,7 +146,26 @@ export function fitContext(
     report.pruned++;
   }
   while (!fits() && messages.length >= 5) {
-    messages.splice(1, 2);
+    let remove = -1,
+      lowest = Infinity;
+    for (let i = 1; i < messages.length - 2; i += 2) {
+      if (protectedGroup(messages[i]!)) continue;
+      const parts = messages[i + 1]!.content;
+      const score = Array.isArray(parts)
+        ? Math.max(
+            ...parts.flatMap((b) =>
+              b.type === "tool_result" ? [rank(b.tool_use_id)] : [],
+            ),
+          )
+        : 0;
+      if (score < lowest) {
+        remove = i;
+        lowest = score;
+      }
+      if (!state.config.relevance) break;
+    }
+    if (remove < 0) break;
+    messages.splice(remove, 2);
     report.compacted++;
   }
   if (!fits()) throw new BudgetExceeded(report);
@@ -195,16 +238,15 @@ export function fitContext(
   const digest: unknown[] = [];
   const seen = new Set<string>();
   const byId = new Map([...survivors].map((b) => [b.tool_use_id, b]));
-  for (const e of lost.sort(
-    (a, b) => store.rank(b, state.task) - store.rank(a, state.task),
-  )) {
+  for (const e of lost.sort((a, b) => rank(b.result.id) - rank(a.result.id))) {
     if (!store.budget) break;
+    if (selection?.excluded.has(e.result.id)) continue;
     if (e.key && seen.has(e.key)) continue;
     const detail = store.reference(e);
-    const { id, path, range } = detail;
+    const { id, path, range, unit } = detail;
     const b = e.status === "masked" ? byId.get(e.result.id) : undefined;
     const old = first.content;
-    for (const ref of [detail, { id, path, range }]) {
+    for (const ref of [detail, { id, path, range, unit }]) {
       if (b) b.content = JSON.stringify({ omitted: true, ...ref });
       else {
         digest.push(ref);

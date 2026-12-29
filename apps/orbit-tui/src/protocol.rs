@@ -41,6 +41,7 @@ pub struct Usage {
     pub output: Option<u64>,
     pub cached: Option<u64>,
     pub used: Option<u64>,
+    pub rejected: Option<(u64, u64)>,
     pub capacity: Option<u64>,
     pub cost: Option<f64>,
     pub budget: Option<f64>,

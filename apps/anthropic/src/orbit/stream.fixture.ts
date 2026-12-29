@@ -18,14 +18,15 @@ globalThis.fetch = Object.assign(
         },
       });
     }
+    const budget = process.env.ORBIT_FIXTURE_BUDGET === "1";
     const cutoff = process.env.ORBIT_FIXTURE_CUTOFF === "1";
     const first = requestCount++ === 0;
     const body = JSON.parse(String(init?.body));
-    if (cutoff && requestCount === 3) {
+    if ((cutoff && requestCount === 3) || (budget && requestCount === 4)) {
       const history = JSON.stringify(body.messages);
       for (const marker of [
         "incomplete",
-        "max_tokens",
+        budget ? "context_budget" : "max_tokens",
         "input.txt:1",
         "requiresFreshRead",
       ])
@@ -56,7 +57,7 @@ globalThis.fetch = Object.assign(
       )
     )
       throw Error("Missing tool result");
-    const events = [
+    const events: { type: string; [key: string]: unknown }[] = [
       {
         type: "message_start",
         message: {
@@ -98,7 +99,7 @@ globalThis.fetch = Object.assign(
           : {
               type: "text_delta",
               text:
-                cutoff && requestCount === 2
+                (budget || cutoff) && requestCount === 2
                   ? "input.txt:1 partial claim"
                   : "Visible answer",
             },
@@ -109,7 +110,7 @@ globalThis.fetch = Object.assign(
         delta: {
           stop_reason: first
             ? "tool_use"
-            : cutoff && requestCount === 2
+            : (budget || cutoff) && requestCount === 2
               ? "max_tokens"
               : "end_turn",
           stop_sequence: null,
@@ -118,6 +119,45 @@ globalThis.fetch = Object.assign(
       },
       { type: "message_stop" },
     ];
+    if (budget && (requestCount === 2 || requestCount === 3)) {
+      events.splice(
+        4,
+        1,
+        {
+          type: "content_block_start",
+          index: 1,
+          content_block: {
+            type: "redacted_thinking",
+            data: "private".repeat(12000),
+          },
+        },
+        { type: "content_block_stop", index: 1 },
+        {
+          type: "content_block_start",
+          index: 2,
+          content_block: {
+            type: "tool_use",
+            id: "read" + requestCount,
+            name: "read_file",
+            input: {},
+          },
+        },
+        {
+          type: "content_block_delta",
+          index: 2,
+          delta: {
+            type: "input_json_delta",
+            partial_json: JSON.stringify({ path: "input.txt" }),
+          },
+        },
+        { type: "content_block_stop", index: 2 },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use", stop_sequence: null },
+          usage: { output_tokens: 5 },
+        },
+      );
+    }
     return new Response(
       events
         .map(

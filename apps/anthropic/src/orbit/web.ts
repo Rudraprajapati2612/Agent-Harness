@@ -28,6 +28,8 @@ export function orbitRegistry(external = false, options: WebOptions = {}) {
     web: enabled,
     search: configured,
     local: !external,
+    filter: process.env.ORBIT_FILTER_TOOLS === "1",
+    lines: process.env.ORBIT_LINE_READS === "1",
     memory: !external,
     options: {
       key: process.env.FIRECRAWL_API_KEY,

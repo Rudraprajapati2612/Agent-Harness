@@ -1,8 +1,11 @@
+import { budgetFailure } from "../ContextManager/diagnostics";
 import {
-  BudgetExceeded,
-  DEFAULT_BUDGET,
-  OUTPUT_TOKENS,
-} from "../ContextManager/budget";
+  MODEL,
+  GATEWAY,
+  contextConfig,
+  type ContextConfig,
+} from "../ContextManager/config";
+import { BudgetExceeded, estimateTokens } from "../ContextManager/budget";
 import Anthropic from "@anthropic-ai/sdk";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,6 +14,7 @@ import { createRegistry } from "../tools";
 import { executeCall } from "../tools/core/executor";
 import type { ResponseRecord } from "./state";
 
+const MAX_TURNS = 20;
 type Request = Anthropic.MessageCreateParamsNonStreaming;
 type AgentOptions = {
   root: string;
@@ -19,6 +23,7 @@ type AgentOptions = {
   web?: boolean;
   memory?: boolean;
   budget?: number | false;
+  config?: ContextConfig;
   cache?: boolean;
   logDir?: string;
   interactive?: {
@@ -49,7 +54,7 @@ export function redact(text: string) {
 
 function createSender() {
   const client = new Anthropic({
-    baseURL: "https://api.aicredits.in",
+    baseURL: GATEWAY,
     authToken: process.env.AICREDITS_API_KEY,
   });
   return (request: Request) => client.messages.create(request);
@@ -61,7 +66,8 @@ export async function runAgent({
   send = createSender(),
   web = false,
   memory = true,
-  budget = DEFAULT_BUDGET,
+  config = contextConfig(),
+  budget = config.window,
   cache = false,
   logDir,
   interactive,
@@ -75,14 +81,21 @@ export async function runAgent({
       task,
       memory,
       budget,
+      config,
       cache,
-      registry: createRegistry({ web, memory }),
+      registry: createRegistry({
+        web,
+        memory,
+        filter: config.filter,
+        lines: config.lines,
+      }),
     }));
+  manager.startRun();
   const state = manager.state;
   const dir = logDir ?? join("logs", state.sessionId);
   if (!interactive) await mkdir(dir, { recursive: true, mode: 0o700 });
   const record = (name: string, value: unknown) =>
-    interactive
+    interactive || (state.config.diagnostics && name !== "session")
       ? Promise.resolve()
       : writeFile(
           join(dir, name + ".json"),
@@ -92,14 +105,27 @@ export async function runAgent({
   let output = "",
     reason = "turn_limit";
   try {
-    for (let turn = 1; turn <= 20; turn++) {
+    for (let turn = 1; turn <= MAX_TURNS; turn++) {
       interactive?.signal.throwIfAborted();
       const base = "turn-" + turn;
-      const req: Request = {
-        model: "anthropic/claude-haiku-5-5",
-        max_tokens: OUTPUT_TOKENS,
+      const req = {
+        model: MODEL,
+        max_tokens: state.config.output,
         ...manager.build(),
       };
+      const size = estimateTokens(req);
+      const limit = state.budgets.at(-1)?.availableInput ?? state.config.input;
+      if (!interactive && size > limit)
+        throw new BudgetExceeded(
+          {
+            availableInput: limit,
+            estimatedInput: size,
+            pruned: 0,
+            compacted: 0,
+          },
+          "standalone",
+          req,
+        );
       await record(base, req);
       const start = performance.now();
       let response: ResponseRecord;
@@ -138,22 +164,53 @@ export async function runAgent({
         break;
       }
       const results = [];
+
       for (const call of calls) {
         interactive?.signal.throwIfAborted();
         const run = () =>
           executeCall(manager.toolContext, call, manager.registry);
-        results.push(
-          await (interactive ? interactive.execute(call, run) : run()),
-        );
+        const result = await (interactive
+          ? interactive.execute(call, run)
+          : run());
+        results.push(result);
       }
-      await record(base + "-results", manager.recordToolResults(results));
+      await record(
+        base + "-results",
+        manager.recordToolResults(results, turn === MAX_TURNS - 1),
+      );
     }
   } catch (error) {
     if (!(error instanceof BudgetExceeded)) throw error;
     reason = "context_budget";
+    state.failure = budgetFailure(state, error);
+    if (!interactive)
+      await writeFile(
+        join(dir, "context-failure.json"),
+        JSON.stringify(state.failure),
+        { flag: "wx", mode: 0o600 },
+      );
+    output = state.messages
+      .flatMap((m) =>
+        m.role === "assistant" && Array.isArray(m.content)
+          ? m.content.flatMap((b) => (b.type === "text" ? [b.text] : []))
+          : [],
+      )
+      .join("\n");
     state.errors.push({ turn: state.stops.length + 1, message: error.message });
   } finally {
-    await record("session", { reason, state });
+    const lastTrace = state.traces.at(-1);
+    if (lastTrace) lastTrace.termination = reason;
+    await record(
+      "session",
+      state.config.diagnostics || state.failure
+        ? {
+            reason,
+            requests: state.traces,
+            counters: state.evidence.stats,
+            failure: state.failure,
+          }
+        : { reason, state },
+    );
   }
   return { output, reason, state };
 }
@@ -172,9 +229,7 @@ if (import.meta.main) {
       task,
       web: !benchmark && process.env.AGENT_WEB === "1",
       memory: !benchmark,
-      budget: benchmark
-        ? false
-        : Number(process.env.AGENT_BUDGET ?? DEFAULT_BUDGET),
+      budget: benchmark ? false : contextConfig().window,
       cache: !benchmark && process.env.AGENT_CACHE === "1",
       logDir: benchmark ? "logs" : undefined,
     });

@@ -1,3 +1,8 @@
+import {
+  linePage,
+  RangeErrorForRead,
+  type LineRequest,
+} from "../tools/filesystem/lines";
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { safePath } from "../tools/filesystem/safe_path";
@@ -14,6 +19,7 @@ export interface ReadRequest {
   offset: number;
   limit: number;
   fresh?: boolean;
+  lines?: LineRequest;
 }
 export interface FilePage {
   path: string;
@@ -23,6 +29,7 @@ export interface FilePage {
   range: [number, number];
   fresh: boolean;
   line: number;
+  pageTokens?: number;
 }
 
 export function page(
@@ -108,6 +115,19 @@ export class PageCache {
         const cached = fresh
           ? undefined
           : candidates.find(({ file, metadata }) => {
+              const lines = metadata.lines;
+              if (request.lines) {
+                if (!lines || offset < lines.start) return false;
+                if (request.lines.explicit)
+                  return lines.end >= Math.min(lines.total, end - 1);
+                return (
+                  lines.end === lines.total ||
+                  (lines.start === offset &&
+                    !lines.requestedLimit &&
+                    file.pageTokens === request.lines.tokens)
+                );
+              }
+              if (lines) return false;
               const [a, b] = file.range;
               // An identical request can also reuse a page shortened at a surrogate pair.
               return (
@@ -119,7 +139,12 @@ export class PageCache {
 
         const text = cached ? cached.content : await readText(base, full);
         const start = cached?.file.range[0] ?? 0;
-        const result = page(text, request, start, cached?.metadata.totalChars);
+        const { result, charStart } = request.lines
+          ? linePage(text, request, cached)
+          : {
+              result: page(text, request, start, cached?.metadata.totalChars),
+              charStart: offset,
+            };
         if (
           generation !== this.generation ||
           (await safePath(base, request.path)) !== full ||
@@ -143,7 +168,7 @@ export class PageCache {
           result.content = Buffer.from(result.content, "utf16le").toString(
             "utf16le",
           );
-        const actualEnd = offset + result.content.length;
+        const actualEnd = charStart + result.content.length;
         if (
           candidates.some(
             ({
@@ -151,7 +176,9 @@ export class PageCache {
                 range: [a, b],
               },
             }) =>
-              a < actualEnd && b > offset && (a !== offset || b !== actualEnd),
+              a < actualEnd &&
+              b > charStart &&
+              (a !== charStart || b !== actualEnd),
           )
         )
           stats.overlaps++;
@@ -160,8 +187,11 @@ export class PageCache {
           version,
           fresh,
           requested: [offset, end],
-          range: [offset, offset + result.content.length],
-          line: lineAt(text, offset - start, cached?.file.line ?? 1),
+          range: [charStart, actualEnd],
+          ...(request.lines && { pageTokens: request.lines.tokens }),
+          line: request.lines
+            ? offset
+            : lineAt(text, offset - start, cached?.file.line ?? 1),
           hash: new Bun.CryptoHasher("sha256")
             .update(result.content)
             .digest("hex"),
@@ -172,7 +202,7 @@ export class PageCache {
           this.pages = this.pages.filter(
             (p) =>
               p.file.path !== path ||
-              p.file.range[0] !== offset ||
+              p.file.range[0] !== charStart ||
               p.file.range[1] !== file.range[1],
           );
           this.pages.unshift({
@@ -184,6 +214,7 @@ export class PageCache {
         }
         return entry;
       } catch (error) {
+        if (error instanceof RangeErrorForRead) throw error;
         // A denied alias must also retire the prior canonical destination.
         const alias = this.pages.find(
           (p) => p.metadata.source === request.path,

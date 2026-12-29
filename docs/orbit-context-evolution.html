@@ -1,0 +1,1300 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Orbit · From V2 to V3 P1</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f9f9f6;
+      --sheet: #fff;
+      --ink: #152234;
+      --sub: #526075;
+      --line: #d3dae0;
+      --teal: #006961;
+      --orange: #a83a13;
+      --wash: #e4f2ee;
+      --night: #0e1b2b;
+      --accent: #ff9362;
+      --mint: #72dfc9;
+      --mono: ui-monospace, Consolas, "Liberation Mono", monospace;
+      --pad: clamp(20px, 5vw, 82px);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101922;
+        --sheet: #162331;
+        --ink: #f4f5f7;
+        --sub: #b5c3d3;
+        --line: #394654;
+        --teal: #7cdfca;
+        --orange: #ffa47a;
+        --wash: #163633;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        17px/1.63 system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    a {
+      color: var(--teal);
+      text-underline-offset: 4px;
+    }
+    a:hover {
+      text-decoration-thickness: 2px;
+    }
+    a:focus-visible,
+    button:focus-visible,
+    input:focus-visible {
+      outline: 3px solid #3893ef;
+      outline-offset: 4px;
+    }
+    header {
+      background: var(--night);
+      color: #fafbff;
+    }
+    header > div,
+    .layout {
+      max-width: 1260px;
+      margin: auto;
+      padding: 0 var(--pad);
+    }
+    .bar,
+    .spread,
+    .key,
+    fieldset {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .bar {
+      border-bottom: 1px solid #33445a;
+      min-height: 72px;
+      color: #c1cfdc;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: white;
+    }
+    .brand svg {
+      width: 32px;
+    }
+    .micro,
+    h4,
+    dt,
+    button,
+    nav,
+    code {
+      font: 600 13px/1.5 var(--mono);
+    }
+    .micro,
+    h4,
+    dt {
+      text-transform: uppercase;
+      letter-spacing: 0.085em;
+    }
+    .hero {
+      position: relative;
+      padding: 54px 0 58px;
+      isolation: isolate;
+    }
+    .hero svg {
+      position: absolute;
+      right: -2%;
+      width: 36%;
+      height: 100%;
+      top: 0;
+      z-index: -1;
+    }
+    .hero .micro {
+      color: var(--accent);
+    }
+    h1,
+    h2,
+    h3 {
+      line-height: 1.13;
+      letter-spacing: -0.038em;
+      text-wrap: balance;
+      margin: 0;
+    }
+    h1 {
+      font-size: clamp(42px, 5.6vw, 78px);
+      margin: 16px 0 24px;
+      max-width: 75%;
+    }
+    h1 span {
+      color: var(--mint);
+    }
+    .hero p {
+      max-width: 64%;
+      font-size: clamp(17px, 1.6vw, 21px);
+      color: #d3dee9;
+      margin: 0;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: clamp(36px, 6vw, 92px);
+    }
+    aside {
+      align-self: start;
+      position: sticky;
+      top: 28px;
+      padding-top: 28px;
+    }
+    nav a {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 46px;
+      text-decoration: none;
+      color: var(--sub);
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+    }
+    nav a:hover,
+    nav a[aria-current] {
+      color: var(--teal);
+      text-decoration: underline;
+    }
+    nav b {
+      font: 12px var(--mono);
+      color: var(--orange);
+    }
+    button {
+      cursor: pointer;
+      color: var(--ink);
+      background: var(--sheet);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 11px 16px;
+      min-height: 44px;
+      margin: 22px 0;
+    }
+    button:hover {
+      background: var(--wash);
+    }
+    section {
+      padding: 56px 0 46px;
+      border-bottom: 1px solid var(--line);
+      scroll-margin-top: 0;
+    }
+    h2 {
+      font-size: clamp(30px, 3.2vw, 43px);
+      margin: 10px 0 22px;
+    }
+    h3 {
+      font-size: 23px;
+      margin: 24px 0 12px;
+    }
+    h4,
+    dt {
+      color: var(--orange);
+      margin: 0;
+    }
+    p {
+      margin: 0 0 16px;
+    }
+    strong {
+      font-weight: 680;
+    }
+    .sub,
+    small,
+    caption {
+      color: var(--sub);
+    }
+    small,
+    caption {
+      font-size: 14px;
+      line-height: 1.55;
+      display: block;
+    }
+    code {
+      background: var(--wash);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    article,
+    figure,
+    details {
+      break-inside: avoid;
+    }
+    figure {
+      margin: 26px 0;
+      padding: clamp(16px, 3vw, 30px);
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      border-radius: 12px;
+    }
+    figcaption {
+      font-weight: 700;
+      margin-bottom: 16px;
+    }
+    .track {
+      height: 24px;
+      display: flex;
+      margin: 8px 0 16px;
+      background: var(--bg);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .track i,
+    .key i {
+      background: #12867d;
+    }
+    .track i:nth-child(2),
+    .key span:nth-child(2) i {
+      background: #e77944;
+    }
+    .track i:last-child,
+    .key span:last-child i {
+      background: #8495af;
+    }
+    .key {
+      justify-content: start;
+      color: var(--sub);
+      font-size: 14px;
+    }
+    .key i {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      margin-right: 7px;
+    }
+    .spread {
+      font-size: 15px;
+      gap: 4px;
+    }
+    .spread b {
+      font: 600 14px var(--mono);
+    }
+    .math {
+      color: var(--teal);
+      font: 700 clamp(16px, 2vw, 22px)/1.5 var(--mono);
+      margin-bottom: 6px;
+    }
+    fieldset {
+      border: 0;
+      padding: 14px 0 6px;
+      margin: 22px 0 6px;
+      border-top: 1px solid var(--line);
+      justify-content: start;
+      gap: 4px 24px;
+    }
+    label {
+      font-size: 15px;
+      cursor: pointer;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--teal);
+    }
+    .note {
+      border-left: 3px solid var(--teal);
+      background: var(--wash);
+      padding: 18px 22px;
+      margin: 22px 0 0;
+    }
+    .phase {
+      margin: 35px 0 0;
+      padding: 12px 0;
+      color: var(--teal);
+      border-bottom: 2px solid var(--teal);
+      font-size: 19px;
+      letter-spacing: -0.02em;
+    }
+    article {
+      padding: 22px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    article:last-child {
+      border: 0;
+      padding-bottom: 0;
+    }
+    article h3 {
+      margin: 0 0 12px;
+      font-size: 21px;
+      line-height: 1.28;
+    }
+    article p {
+      margin: 7px 0;
+    }
+    article p b {
+      color: var(--teal);
+    }
+    article small {
+      margin-top: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 15px;
+      margin: 18px 0 26px;
+    }
+    td,
+    th {
+      padding: 12px 6px;
+      text-align: right;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      color: var(--sub);
+      font-weight: 600;
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+    }
+    tfoot {
+      font-weight: bold;
+      background: var(--wash);
+    }
+    caption {
+      text-align: left;
+      margin-bottom: 6px;
+    }
+    .wrap {
+      overflow: auto;
+    }
+    .warn {
+      color: var(--orange);
+    }
+    .good {
+      color: var(--teal);
+    }
+    .comparison {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      margin: 22px 0;
+      gap: 20px;
+    }
+    .comparison div {
+      border-top: 3px solid currentColor;
+      padding-top: 12px;
+    }
+    .comparison strong {
+      display: block;
+      letter-spacing: -0.05em;
+      font-size: clamp(30px, 4vw, 50px);
+      line-height: 1.3;
+    }
+    ul {
+      padding-left: 21px;
+    }
+    li {
+      padding: 5px 0;
+    }
+    footer {
+      padding: 28px 0 60px;
+      color: var(--sub);
+      font-size: 14px;
+    }
+    #sources li {
+      overflow-wrap: anywhere;
+      font-size: 15px;
+    }
+    #sources a {
+      display: inline-block;
+      padding: 7px 0;
+    }
+    #sources ul {
+      list-style: none;
+      padding: 0;
+    }
+    #sources li {
+      border-bottom: 1px solid var(--line);
+    }
+    @media (max-width: 900px) {
+      .layout {
+        display: block;
+      }
+      aside {
+        position: static;
+        padding: 18px 0 0;
+      }
+      nav {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0 10px;
+      }
+      aside button {
+        margin: 12px 0 0;
+      }
+      section {
+        padding: 36px 0;
+      }
+      .hero p {
+        max-width: 75%;
+      }
+      .hero svg {
+        opacity: 0.65;
+      }
+      .bar {
+        gap: 8px;
+      }
+      .micro {
+        font-size: 11px;
+      }
+    }
+    @media (max-width: 620px) {
+      body {
+        font-size: 16px;
+      }
+      .hero {
+        padding: 32px 0;
+      }
+      .hero svg {
+        display: none;
+      }
+      .hero p,
+      h1 {
+        max-width: 100%;
+      }
+      .bar {
+        min-height: 60px;
+      }
+      nav a {
+        font-size: 13px;
+        line-height: 1.3;
+        gap: 6px;
+      }
+      .spread {
+        font-size: 14px;
+      }
+      .key {
+        gap: 10px;
+        font-size: 13px;
+      }
+      td,
+      th {
+        padding: 10px 3px;
+        font-size: 13px;
+      }
+      h3 {
+        font-size: 20px;
+      }
+      .comparison {
+        gap: 10px;
+      }
+      .note {
+        padding: 16px;
+      }
+      .brand {
+        font-size: 14px;
+      }
+    }
+    @media print {
+      * {
+        print-color-adjust: exact;
+      }
+      body {
+        --bg: white;
+        --sheet: white;
+        --ink: #111;
+        --sub: #445;
+        --teal: #066;
+        --orange: #942c09;
+        --wash: #edf7f3;
+        --line: #ccc;
+        font-size: 10.5pt;
+      }
+      aside,
+      button,
+      fieldset,
+      .hero svg,
+      footer {
+        display: none;
+      }
+      .layout {
+        display: block;
+        padding: 0;
+      }
+      section {
+        padding: 24px 0;
+      }
+      header > div {
+        padding: 0 22px;
+      }
+      .hero {
+        padding: 18px 0;
+      }
+      h1 {
+        font-size: 32pt;
+      }
+      h1,
+      .hero p {
+        max-width: 100%;
+      }
+      .hero p {
+        font-size: 12pt;
+      }
+      .bar {
+        min-height: 44px;
+      }
+      h2 {
+        font-size: 21pt;
+      }
+      h3,
+      article h3 {
+        font-size: 14pt;
+      }
+      h2,
+      h3,
+      h4 {
+        break-after: avoid;
+      }
+      article {
+        padding: 12px 0;
+      }
+      a {
+        text-decoration: none;
+      }
+      figure {
+        padding: 15px;
+      }
+      table {
+        break-inside: avoid;
+      }
+    }
+  </style>
+  <header id="top">
+    <div>
+      <div class="bar">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" aria-hidden="true">
+            <circle
+              cx="20"
+              cy="20"
+              r="12"
+              fill="none"
+              stroke="#ff9362"
+              stroke-width="3"
+            />
+            <ellipse
+              cx="20"
+              cy="20"
+              rx="20"
+              ry="5"
+              transform="rotate(-34 20 20)"
+              fill="none"
+              stroke="#ff9362"
+              stroke-width="2"
+            /></svg
+          >ORBIT
+        </div>
+        <span class="micro">Engineering notes &nbsp; / &nbsp; 29 Dec 2026</span>
+      </div>
+      <div class="hero">
+        <div class="micro">V2 → V3 P0 → V3 P1</div>
+        <h1>How Orbit manages<br /><span>its context window</span></h1>
+        <p>
+          Orbit can now fit eight large reads into a request that used to fail.
+          The next challenge is keeping enough evidence to finish the
+          investigation.
+        </p>
+        <svg viewBox="0 0 360 360" aria-hidden="true" fill="none">
+          <g stroke="#39536b">
+            <circle cx="185" cy="180" r="150" />
+            <circle cx="185" cy="180" r="113" stroke-dasharray="3 6" />
+            <path d="M10 180H360M185 8V352" />
+          </g>
+          <g transform="rotate(-33 185 180)">
+            <ellipse
+              cx="185"
+              cy="180"
+              rx="190"
+              ry="66"
+              stroke="#72dfc9"
+              stroke-width="1.6"
+            />
+            <ellipse cx="185" cy="180" rx="140" ry="47" stroke="#557689" />
+            <circle cx="375" cy="180" r="7" fill="#ff9362" />
+          </g>
+          <circle cx="185" cy="180" r="69" stroke="#ff9362" stroke-width="2" />
+          <circle cx="185" cy="180" r="52" fill="#ff9362" />
+          <circle cx="185" cy="30" r="5" fill="#72dfc9" />
+          <circle cx="279" cy="243" r="4" fill="white" />
+        </svg>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <aside>
+      <nav aria-label="Contents">
+        <a href="#budget"><b>01</b>The context window</a
+        ><a href="#changes"><b>02</b>What changed and why</a
+        ><a href="#replay"><b>03</b>The eight-read failure</a
+        ><a href="#tests"><b>04</b>Your three live tests</a
+        ><a href="#next"><b>05</b>What to improve next</a
+        ><a href="#sources"><b>06</b>Evidence & code</a>
+      </nav>
+      <button onclick="window.print()">Print / Save PDF</button>
+    </aside>
+    <main>
+      <section id="budget">
+        <h4>01 &nbsp; / &nbsp; The context window</h4>
+        <h2>How much room does Orbit actually have?</h2>
+        <p>
+          A context window is the space for
+          <strong>one model request and its answer</strong>. Orbit spends part
+          of it on instructions, tool definitions, your question, previous
+          exchanges and new evidence. It reserves space for the answer and a
+          safety margin.
+        </p>
+        <figure>
+          <figcaption>Where the tokens go</figcaption>
+          <div class="spread">
+            <strong>V2, P0 and base P1</strong><b>32,000 total</b>
+          </div>
+          <div class="track" aria-hidden="true">
+            <i style="width: 41.015625%"></i><i style="width: 6.25%"></i
+            ><i style="width: 1.5625%"></i>
+          </div>
+          <div class="spread">
+            <strong>Expanded P1</strong><b>65,536 total</b>
+          </div>
+          <div class="track" aria-hidden="true">
+            <i style="width: 84.375%"></i><i style="width: 12.5%"></i
+            ><i style="width: 3.125%"></i>
+          </div>
+          <div class="key">
+            <span><i></i>Input</span><span><i></i>Output</span
+            ><span><i></i>Safety</span>
+          </div>
+          <fieldset aria-label="Budget simulator">
+            <label
+              ><input type="checkbox" id="wide" checked /> Expanded
+              context</label
+            ><label
+              ><input type="checkbox" id="long" checked /> Expanded
+              output</label
+            >
+          </fieldset>
+          <div aria-live="polite">
+            <div class="math" id="math">65,536 − 8,192 − 2,048 = 55,296</div>
+            <div id="water">
+              Input tokens available · 49,766 at the 90% target
+            </div>
+          </div>
+          <small
+            >Try either switch. This illustration changes only the numbers on
+            this page.</small
+          >
+        </figure>
+        <p>
+          <strong>The expanded profile adds 28,416 input tokens</strong> over
+          the original 26,880. Expanding output alone would reduce input to
+          22,784. Orbit subtracts the output reserve once. Sending the same
+          value as <code>max_tokens</code> tells the model how long its answer
+          may be.
+        </p>
+        <p>
+          Orbit estimates tokens by rounding up the UTF-8 byte length of the
+          serialized request divided by three. The provider counts actual tokens
+          differently. The safety margin helps cover that uncertainty, and Orbit
+          checks the final request again after redaction.
+        </p>
+        <div class="note">
+          <strong>Settings verified in a fresh interactive Bash shell.</strong>
+          Both expansions and all four P1 controls are on. The code still
+          defaults to 32,000 if the shell exports are absent. Detailed request
+          tracing is off. The 90% target applies to available input while resets
+          remain. The footer percentage uses the last successful input plus
+          output divided by the full window.
+        </div>
+      </section>
+      <section id="changes">
+        <h4>02 &nbsp; / &nbsp; What changed and why</h4>
+        <h2>What changed, and why Orbit needed it</h2>
+        <p>
+          V2 is the audited baseline. The project calls V3 Phase 1
+          <strong>P0</strong> and V3 Phase 2 <strong>P1</strong>. The batch and
+          checkpoint fixes came after the initial P1 implementation.
+        </p>
+        <h3 class="phase">V2 · Why the old approach struggled</h3>
+        <p>
+          Orbit rebuilt each request from the accumulated transcript. When space
+          ran low, it hid older tool results or removed eligible exchanges.
+          Signed or opaque assistant blocks had to stay intact. In the audited
+          run, 71 of 77 duplicate reads followed masking. Q1 then hit its output
+          cap, and Q2 received no Q1 dialogue. Orbit had to rediscover evidence
+          and lost the question’s original reference.
+        </p>
+        <h3 class="phase">P0 · Preserve work across requests</h3>
+        <article>
+          <h3>Keep evidence outside the prompt</h3>
+          <p>
+            Hiding a tool result used to make its useful details hard to
+            recover.
+          </p>
+          <p>
+            <b>What changed. </b>Orbit keeps a separate evidence store with
+            source identity, ranges, observations and links to claims. It can
+            put compact references in a request and retrieve the original page
+            again.
+          </p>
+          <small
+            >A reference helps locate evidence. A previous model claim still
+            needs verification.</small
+          >
+        </article>
+        <article>
+          <h3>Reuse pages safely</h3>
+          <p>
+            Repeated reads wasted disk work and prompt space. A stale cache
+            could also give Orbit outdated code.
+          </p>
+          <p>
+            <b>What changed. </b>A session page cache checks file identity,
+            version, access and range. Orbit can reuse a covered page, request a
+            fresh read or point to an identical full result already visible in
+            context.
+          </p>
+          <small
+            >Local page reuse and provider prompt caching solve different
+            problems. Only the latter can register as cached input with the
+            gateway.</small
+          >
+        </article>
+        <article>
+          <h3>Keep partial answers for follow-ups</h3>
+          <p>
+            In V2, hitting the output ceiling could erase the link between two
+            questions.
+          </p>
+          <p>
+            <b>What changed. </b>P0 saves visible text and bounded source
+            references with an incomplete marker on <code>max_tokens</code>. A
+            follow-up can recover the task and claims, with instructions to
+            recheck the sources.
+          </p>
+          <small
+            >The later fix extends this behavior to local context rejection.
+            Private thinking and raw tool transcripts stay out of saved
+            dialogue.</small
+          >
+        </article>
+        <h3 class="phase">P1 · Spend context on relevant evidence</h3>
+        <article>
+          <h3>Make the window and output configurable</h3>
+          <p>
+            Large investigations needed more room for both evidence and the
+            final answer.
+          </p>
+          <p>
+            <b>What changed. </b>Two independent flags raise the window to
+            65,536 and output to 8,192. Orbit checks route-specific ceilings.
+            Orbit now requests the model <code>anthropic/claude-haiku-5.5</code>.
+          </p>
+          <small
+            >One live “Hello” call returned HTTP 200 and model
+            <code>claude-haiku-5-5</code>, with 1,899 input and 63 output
+            tokens. It accepted the 8,192 setting. That small call did not
+            exercise either full limit.</small
+          >
+        </article>
+        <article>
+          <h3>Choose context by task</h3>
+          <p>
+            An arithmetic question and a repository audit used to receive
+            similar navigation overhead.
+          </p>
+          <p>
+            <b>What changed. </b>Dynamic context chooses navigation and previous
+            dialogue using the task, recent sources and follow-up cues.
+            Relevance scoring considers evidence links, matches, age and size.
+          </p>
+          <small
+            >In the current live loop, sent messages stay fixed. Ranking cannot
+            evict old blocks between resets. The checkpoint also uses the
+            evidence store’s own ranking.</small
+          >
+        </article>
+        <article>
+          <h3>Read ranges and filter tool output</h3>
+          <p>
+            A 12,000-character page could include large unrelated functions.
+            Search results repeated paths and commands could bury failures in
+            progress logs.
+          </p>
+          <p>
+            <b>What changed. </b>Line mode uses one-based source lines, normally
+            aiming for 2,000 estimated tokens per automatic page or 4,000 per
+            explicit range. Filtering groups search hits, pages listings and
+            prioritizes command failures.
+          </p>
+          <small
+            >The UTF-16 fallback supports very long lines. Smaller pages can
+            require more tool calls, so track the number of pages needed to
+            verify a claim.</small
+          >
+        </article>
+        <h3 class="phase">After P1 · Make long investigations recoverable</h3>
+        <article>
+          <h3>Share space across an entire tool batch</h3>
+          <p>
+            Eight individually valid reads could overflow the next request
+            together.
+          </p>
+          <p>
+            <b>What changed. </b>Orbit measures the existing history, assistant
+            turn, empty result wrappers and framing. It reserves each
+            continuation, satisfies small results first and shares spare space
+            among larger ones. Every call gets a matching result.
+          </p>
+          <small
+            >Cut files include the next read arguments. Other results can resume
+            through <code>read_tool_output</code> without repeating a side
+            effect.</small
+          >
+        </article>
+        <article>
+          <h3>Append messages, then reset as a unit</h3>
+          <p>
+            Rewriting old messages disrupted stable prefixes. Protected
+            assistant blocks prevented safe removal of entire exchanges.
+          </p>
+          <p>
+            <b>What changed. </b>Orbit appends new pairs and hints. If minimum
+            results cannot fit the target, it can replace history with one user
+            message containing the task, claims, read ranges, open work and
+            excerpts. It carries no old tool pairs or private thinking into that
+            message.
+          </p>
+          <small
+            >The checkpoint uses no extra model call. It has up to 12,000
+            additional serialized bytes for details, roughly 4,000 estimated
+            tokens. The default cap is three resets per task, after which the
+            full input allowance remains the hard limit.</small
+          >
+        </article>
+        <article>
+          <h3>Stop usefully and explain failures</h3>
+          <p>
+            The old footer could show low utilization even when the next request
+            had already failed locally.
+          </p>
+          <p>
+            <b>What changed. </b>The TUI now shows the rejected estimate and
+            allowance. Content-free diagnostics capture the guard, settings,
+            component sizes and retention reasons. Orbit asks for a final answer
+            on request 20 or after two consecutive batches of previously seen
+            file reads.
+          </p>
+          <small
+            >A local <code>context_budget</code> rejection, provider
+            <code>max_tokens</code> cutoff and <code>turn_limit</code> end for
+            different reasons. A normal <code>end_turn</code> still says nothing
+            about whether the user’s task is complete.</small
+          >
+        </article>
+      </section>
+      <section id="replay">
+        <h4>03 &nbsp; / &nbsp; The eight-read failure</h4>
+        <h2>Why eight reads broke the fifth request</h2>
+        <p>
+          In the offline Q1 reconstruction, the first four requests fit. The
+          fourth response asked for eight files at once. Those result blocks
+          alone occupied <strong>21,461 estimated tokens</strong>, including
+          wrappers. That left just 5,419 tokens for everything else.
+        </p>
+        <div class="comparison">
+          <div class="warn">
+            Before batch budgeting<strong>30,582</strong>3,702 over the limit
+          </div>
+          <div class="good">
+            After batch budgeting<strong>24,192</strong>2,688 below the limit
+          </div>
+        </div>
+        <p>
+          The original fitter classified 28,621 tokens as mandatory and 1,961 as
+          optional. Even dropping all optional content would have left a
+          1,741-token excess. The 22 previous listings were short, all three
+          older assistant groups were protected, and the newest results could
+          not be masked.
+        </p>
+        <p>
+          The fix limits the new result bodies <em>before</em> committing the
+          batch. The regression fixture reached request five with all eight
+          result IDs and the same 26,880-token allowance. The model could ask
+          for missing pages.
+        </p>
+        <div class="note">
+          <strong>What this proves.</strong> The original size failure is
+          reproducible and the new allocator fits that case. The missing
+          historical payload was reconstructed using stand-ins. The mocked fifth
+          response ended the test, so the replay cannot establish whether a live
+          model would complete the audit.
+        </div>
+      </section>
+      <section id="tests">
+        <h4>04 &nbsp; / &nbsp; Your three live tests</h4>
+        <h2>Where the live tests still fell short</h2>
+        <p>
+          All three runs produced answers. None fully met the original
+          instructions. The first two shared a session with a recorded
+          32,000-token window. The separate third session recorded 65,536. The
+          first session’s remaining flags were not saved.
+        </p>
+        <div class="wrap">
+          <table>
+            <caption>
+              Per-question usage from the screenshots and saved session totals
+            </caption>
+            <thead>
+              <tr>
+                <th>Test</th>
+                <th>Input</th>
+                <th>Output</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>1 · Audit</td>
+                <td>222,584</td>
+                <td>14,631</td>
+                <td>73.46s</td>
+              </tr>
+              <tr>
+                <td>2 · Follow-up</td>
+                <td>180,049</td>
+                <td>11,374</td>
+                <td>59.50s</td>
+              </tr>
+              <tr>
+                <td>3 · Budget</td>
+                <td>114,756</td>
+                <td>7,929</td>
+                <td>36.01s</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>All three</td>
+                <td>517,389</td>
+                <td>33,934</td>
+                <td>168.97s</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <p>
+          <strong>₹7.42 reported spend</strong> across 34 model requests and 152
+          tool executions. The sessions recorded zero cached input tokens. The
+          551,323 total tokens include history sent repeatedly across requests,
+          so the total can exceed a single context window many times over.
+        </p>
+        <h3>Test 1 · The audit stayed incomplete</h3>
+        <p>
+          Orbit described the architecture and six files, but never established
+          a file count or confirmed three bugs. Its index skipped hidden and
+          ignored paths while directory listings included many generated
+          artifacts. The two tools counted different sets of files.
+        </p>
+        <h3>Test 2 · The topic survived, the proof weakened</h3>
+        <p>
+          Orbit remembered the candidates and proposed a fix, but relied on
+          checkpoint excerpts with conflicting line numbers. It also attributed
+          a stop instruction to you. Your prompt asked for verification. Orbit’s
+          own final-answer directive is a plausible cause. The saved records
+          cannot identify which trigger fired.
+        </p>
+        <h3>Test 3 · The formula was right, the trace was partial</h3>
+        <p>
+          Orbit explained the base formula, but skipped the interactive entry
+          point and described the standalone sender. It also incorrectly called
+          the output reserve double counting. For the expanded profile, the
+          actual local input allowance is 55,296.
+        </p>
+        <div class="note">
+          <strong>Historical comparison.</strong> V2 used 614,947 input tokens
+          for two questions. The later Q1 and Q2 used 402,633, about 34.5% less.
+          An earlier P0 run used 264,365. The runs differed in repository state,
+          configuration and coverage. These totals do not isolate the effect of
+          any feature. The ₹7.42 figure covers three tests, while the V2 audit
+          cost of ₹8.16 covers two.
+        </div>
+      </section>
+      <section id="next">
+        <h4>05 &nbsp; / &nbsp; What to improve next</h4>
+        <h2>How to improve completion per rupee</h2>
+        <p>
+          Start with a repeatable measurement, then fix the places where Orbit
+          loses progress. Keep the current safety checks and iteration ceiling
+          while testing these proposals.
+        </p>
+        <article>
+          <h3>1 · Record the effective configuration</h3>
+          <p>
+            The two sessions used different windows. Show the actual window,
+            output, margin, input target and enabled flags at launch. Save
+            per-request counts, reset reasons, continuation counts and
+            final-answer triggers without storing source text.
+          </p>
+          <p>
+            <b>Pass when </b>you can explain a stop from one trace and
+            distinguish a loop, a turn ceiling, a provider cutoff and a local
+            rejection.
+          </p>
+        </article>
+        <article>
+          <h3>2 · Count files deterministically</h3>
+          <p>
+            Walking every generated folder consumes turns before the
+            investigation starts. Build one inventory operation with explicit
+            scopes for Git-tracked files, non-ignored working files and excluded
+            artifacts. Share its scope with navigation, listings and search.
+            Report inaccessible paths and index limits.
+          </p>
+          <p>
+            <b>Pass when </b>the tracked total matches
+            <code>git ls-files</code> on a frozen checkout, and every file in
+            scope is accounted for exactly once.
+          </p>
+        </article>
+        <article>
+          <h3>3 · Keep a task checklist and an evidence record</h3>
+          <p>
+            A checkpoint can discard the details needed to prove earlier claims.
+            Track each requirement, its status, source path, line range, content
+            version and missing evidence. Separate ranges fetched by tools from
+            ranges delivered to the model. Restore high-priority citations and
+            the next unfinished step first.
+          </p>
+          <p>
+            <b>Pass when </b>after a forced reset, a follow-up can cite the same
+            unchanged lines, recheck edited files and continue without repeating
+            a directory walk.
+          </p>
+        </article>
+        <article>
+          <h3>4 · Recognize legitimate verification</h3>
+          <p>
+            Two repeated read batches can trigger an early answer even if the
+            model is resolving a conflicting citation. Check whether the read
+            advances an open item, follows a cursor, verifies a changed file or
+            confirms a finding. Warn on lack of progress first. Attribute
+            stopping rules to Orbit and record the reason.
+          </p>
+          <p>
+            <b>Pass when </b>a deliberate second verification remains possible,
+            while a repeated identical read with no new evidence still
+            terminates safely.
+          </p>
+        </article>
+        <article>
+          <h3>5 · Grade completion before declaring success</h3>
+          <p>
+            A clean model stop can hide missing deliverables. For Q1, track
+            inventory coverage, file responsibilities, architecture and three
+            independently verified bugs. For Q3, require the interactive
+            submission and streaming path. If evidence runs out, report missing
+            work explicitly.
+          </p>
+          <p>
+            <b>Pass when </b>an answer with six file descriptions and no
+            verified bugs is recorded as partial, even if the provider returned
+            <code>end_turn</code>.
+          </p>
+        </article>
+        <article>
+          <h3>6 · Measure replay and caching separately</h3>
+          <p>
+            An append-only transcript still costs input tokens every time it is
+            sent. Measure repeated prefix bytes, new evidence, provider cache
+            creation and cache reads. Compare prompt caching on and off only if
+            the route supports it. Compare runs at equal answer quality.
+          </p>
+          <p>
+            <b>Pass when </b>the cost per completed task falls without reducing
+            citation accuracy or coverage. Record failed-run spend too.
+          </p>
+        </article>
+        <div class="note">
+          <strong>Suggested next experiment.</strong> Freeze one checkout and a
+          reference file list. Run Q1 and Q2 in the same fresh session at 32,000
+          and again at 65,536, keeping the four P1 controls identical. Run Q3
+          separately. Repeat with matching prompts and tool permissions. Compare
+          verified coverage, correct citations, request count, resets and cost.
+          Use offline fixtures first and budget live calls separately.
+        </div>
+      </section>
+      <section id="sources">
+        <h4>06 &nbsp; / &nbsp; Evidence & code</h4>
+        <h2>Where to verify the details</h2>
+        <p>
+          This guide reflects the working tree on 29 December 2026. The phase
+          notes describe earlier snapshots. Current source takes precedence
+          where the model ID or fitting behavior differs. Local links work when
+          this file stays in the repository’s <code>docs</code> directory.
+        </p>
+        <ul>
+          <li>
+            <a
+              href="../diagnostics/orbit-v2-context-audit/13-chatgpt-analysis.md"
+              >V2 audit · 68c6092</a
+            ><small
+              >Two-question usage, masking, duplicate reads and loss of the Q1
+              answer. Local audit archive.</small
+            >
+          </li>
+          <li>
+            <a href="orbit-v3-p0-implementation.md">V3 P0 · 8fb40cd</a
+            ><small
+              >Session memory, file validation, evidence and partial-answer
+              recovery.</small
+            >
+          </li>
+          <li>
+            <a href="orbit-v3-p1-implementation.md">V3 P1 · Phase 2 notes</a
+            ><small
+              >Original opt-in settings, relevance scoring and tool
+              changes.</small
+            >
+          </li>
+          <li>
+            <a href="../diagnostics/orbit-v3-p1-q1/report.md"
+              >Q1 diagnostic report</a
+            ><small
+              >Pre-fix reconstruction. The adjacent replay.json contains the
+              measurements.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/config.ts"
+              >config.ts · 1–60</a
+            ><small
+              >Model, defaults, expansion gates, reserves and P1 flags.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/manager.ts"
+              >manager.ts · 118–278</a
+            ><small
+              >Request preparation, first fit, append path and final
+              guard.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/batch.ts"
+              >batch.ts · 45–192</a
+            ><small
+              >Continuation arguments, byte allocation and reset
+              condition.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/history.ts"
+              >history.ts · 65–285</a
+            ><small
+              >Repeated reads, stable history, checkpoint sections and size
+              cap.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/assembler.ts"
+              >assembler.ts</a
+            ><small
+              >Task signals, hint selection, ranking and pair validation.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/memory/evidence.ts"
+              >memory/evidence.ts</a
+            ><small>Observation summaries, versions, links and ranking.</small>
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/agent/agent.ts">agent.ts · 108–211</a
+            ><small
+              >Iteration limit, final-turn instruction and failure
+              handling.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/orbit.ts">orbit.ts · 230–427</a
+            ><small
+              >Interactive submission, redaction check, streaming and
+              usage.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/orbit/session.ts">orbit/session.ts</a
+            ><small
+              >Saved dialogue, incomplete results and last-request usage.</small
+            >
+          </li>
+          <li>
+            <a href="../apps/anthropic/src/ContextManager/replay.test.ts"
+              >replay.test.ts</a
+            ><small
+              >Offline Q1 regression, larger batches, prefix checks and reset
+              tests.</small
+            >
+          </li>
+        </ul>
+        <small
+          >The three live results come from your screenshots and local session
+          usage records. No credentials, private session files or source
+          payloads are embedded here.</small
+        >
+      </section>
+      <footer class="spread">
+        <span>Orbit &nbsp; / &nbsp; Context engineering</span
+        ><a href="#top">Back to top ↑</a>
+      </footer>
+    </main>
+  </div>
+  <script>
+    const fmt = (n) => n.toLocaleString("en-US"),
+      $ = (id) => document.getElementById(id);
+    function update() {
+      const w = $("wide").checked ? 65536 : 32000,
+        o = $("long").checked ? 8192 : 4096,
+        m = w === 65536 ? 2048 : 1024,
+        i = w - o - m;
+      $("math").textContent =
+        fmt(w) + " − " + fmt(o) + " − " + fmt(m) + " = " + fmt(i);
+      $("water").textContent =
+        "Input tokens available · " +
+        fmt(Math.floor(i * 0.9)) +
+        " at the 90% target";
+    }
+    document.querySelectorAll("input").forEach((x) => (x.onchange = update));
+    update();
+    const nav = [...document.querySelectorAll("nav a")];
+    function mark() {
+      const current =
+        nav
+          .filter((x) => $(x.hash.slice(1)).getBoundingClientRect().top <= 140)
+          .pop() || nav[0];
+      for (const a of nav) {
+        if (a === current) a.setAttribute("aria-current", "location");
+        else a.removeAttribute("aria-current");
+      }
+    }
+    window.addEventListener("scroll", mark, { passive: true });
+    mark();
+  </script>
+</html>

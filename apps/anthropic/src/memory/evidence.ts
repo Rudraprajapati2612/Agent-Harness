@@ -10,6 +10,9 @@ export interface Evidence {
   created: number;
   accessed: number;
   reads: number;
+  duplicate: boolean;
+  restored: boolean;
+  afterPruning: boolean;
   restores: number;
   tokens: number;
   status: Availability;
@@ -170,6 +173,9 @@ export class EvidenceStore {
       : [];
     const last = prior.at(-1) ?? (key ? this.previous.get(key) : undefined);
     let restores = last?.restores ?? 0;
+    const afterPruning =
+      prior.some((e) => e.status === "masked" || e.status === "compacted") &&
+      !prior.some((e) => e.status === "active" || e.status === "pending");
     if (last) {
       this.stats.duplicateReads++;
       for (const e of prior) {
@@ -193,6 +199,9 @@ export class EvidenceStore {
       result,
       key,
       created: turn,
+      duplicate: !!last,
+      afterPruning,
+      restored: restores > (last?.restores ?? 0),
       accessed: turn,
       reads: prior[0]?.reads ?? (last?.reads ?? 0) + 1,
       finding: last?.finding,
@@ -253,7 +262,10 @@ export class EvidenceStore {
       tool: r.file ? undefined : r.name,
       error: r.isError || undefined,
       path: r.file?.path ?? r.metadata.source ?? r.metadata.sources?.[0],
-      range: r.file?.range,
+      range: r.metadata.lines
+        ? ([r.metadata.lines.start, r.metadata.lines.end] as [number, number])
+        : r.file?.range,
+      unit: r.metadata.lines ? ("lines" as const) : undefined,
       observation: e.observation,
       unverified: e.finding,
     };

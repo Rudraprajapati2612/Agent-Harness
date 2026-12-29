@@ -4,6 +4,9 @@ import type { RepositoryIndex } from "../../retrieval/repository";
 
 export interface ToolContext {
   root: string;
+  registry?: import("./registry").ToolRegistry;
+  config?: import("../../ContextManager/config").ContextConfig;
+  pageBudget?: number;
   evidence?: import("../../memory/evidence").EvidenceStore;
   memory?: SessionMemory;
   repository?: RepositoryIndex;
@@ -16,12 +19,19 @@ export interface ToolResult {
     source?: string;
     retrievable: boolean;
     truncated: boolean;
-    // File offsets count UTF-16 code units. Search cursors count matches.
+    // File offsets use one-based lines when lines is present, otherwise UTF-16. Search cursors count hits.
     offset?: number;
     nextOffset?: number;
     totalChars?: number;
     sources?: string[];
     indexLimited?: boolean;
+    listing?: { files: number; dirs: number; ignored: number; shown: number };
+    lines?: {
+      start: number;
+      end: number;
+      total: number;
+      requestedLimit?: number;
+    };
   };
 }
 

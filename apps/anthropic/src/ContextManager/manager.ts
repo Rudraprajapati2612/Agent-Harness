@@ -1,9 +1,14 @@
+import { History } from "./history";
+import { outputTool } from "./batch";
+import { traceRequest, completeTrace } from "./diagnostics";
+import { assemble, validatePairs } from "./assembler";
+import { contextConfig, MODEL, type ContextConfig } from "./config";
 import { EvidenceStore } from "../memory/evidence";
 import { PageCache } from "../memory/pages";
 import {
   type RequestContext,
   fitContext,
-  DEFAULT_BUDGET,
+  estimateTokens,
   BudgetExceeded,
 } from "./budget";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -11,7 +16,7 @@ import { buildSystemPrompt } from "../contex";
 import { RepositoryIndex } from "../retrieval/repository";
 import { createRegistry } from "../tools";
 import type { ToolExecution } from "../tools/core/executor";
-import type { ToolRegistry } from "../tools/core/registry";
+import { ToolRegistry } from "../tools/core/registry";
 
 import { AgentState, type ResponseRecord } from "../agent/state";
 
@@ -24,16 +29,17 @@ export class ContextManager {
     private readonly task: string,
     private readonly system: string,
     readonly repository: RepositoryIndex,
-    readonly registry: ToolRegistry,
+    private readonly tools: ToolRegistry,
     private readonly budget: number | false,
     private readonly cache: boolean,
     memory: boolean,
     private readonly external: boolean,
     evidence: EvidenceStore,
-    private readonly measure?: (request: RequestContext) => number,
+    config: ContextConfig,
+    private readonly measure: (request: RequestContext) => number,
   ) {
     this.map = repository.map();
-    this.state = new AgentState(task, memory, evidence);
+    this.state = new AgentState(task, memory, evidence, config);
   }
 
   static async initialize({
@@ -41,11 +47,17 @@ export class ContextManager {
     task,
     memory = true,
     external = false,
-    budget = DEFAULT_BUDGET,
+    config = contextConfig(),
+    budget = config.window,
     cache = false,
     evidence,
     measure,
-    registry = createRegistry({ web: false, memory }),
+    registry = createRegistry({
+      web: false,
+      memory,
+      filter: config.filter,
+      lines: config.lines,
+    }),
   }: {
     root: string;
     task: string;
@@ -53,14 +65,17 @@ export class ContextManager {
     memory?: boolean;
     external?: boolean;
     budget?: number | false;
+    config?: ContextConfig;
     cache?: boolean;
     evidence?: EvidenceStore;
     measure?: (request: RequestContext) => number;
   }) {
+    if (budget !== false && budget > config.maxWindow)
+      throw RangeError("Context exceeds gateway limit");
     const [base, repository] = await Promise.all([
       external
         ? "You are a public web research assistant. This task concerns remote sources only. Never substitute a local checkout."
-        : buildSystemPrompt(root),
+        : buildSystemPrompt(root, config.dynamic),
       RepositoryIndex.create(root, !external),
     ]);
     if (evidence?.cache && evidence.cache.root !== repository.root)
@@ -78,7 +93,10 @@ export class ContextManager {
         ].join("\n");
     return new ContextManager(
       task,
-      system,
+      config.lines && !external
+        ? system +
+            "\nFor unknown symbols search_content first, then read_file using the hit line as offset. Read small or known locations directly. Batch independent calls."
+        : system,
       repository,
       registry,
       budget,
@@ -86,13 +104,69 @@ export class ContextManager {
       memory,
       external,
       evidence ?? new EvidenceStore(new PageCache(repository.root)),
-      measure,
+      config,
+      measure ??
+        ((request) =>
+          estimateTokens({
+            model: MODEL,
+            max_tokens: config.output,
+            ...request,
+          })),
     );
   }
 
+  private history?: History;
+  private runRegistry?: ToolRegistry;
+  private preview?: RequestContext;
+  get registry() {
+    return this.runRegistry ?? this.tools;
+  }
+  // A preview built outside a run has no sent prefix. Once execution starts,
+  // reserve the initial schemas, including the read-only output cursor.
+  startRun() {
+    if (this.budget === false || this.history) return;
+    const { output, margin } = this.state.config;
+    this.history = new History(
+      this.state,
+      this.budget - output - margin,
+      this.measure,
+    );
+    // A caller can share its registry across submissions. Captured outputs
+    // and their recovery tool must never escape this task.
+    this.runRegistry = new ToolRegistry();
+    for (const name of this.tools.list())
+      this.runRegistry.register(this.tools.get(name));
+    const cursor = outputTool(this.history.outputs);
+    this.runRegistry.register(cursor);
+    if (this.preview) {
+      this.preview.tools.push(cursor.definition);
+      this.history.remember(this.preview);
+      this.preview = undefined;
+    }
+  }
+
   get toolContext() {
+    const c = this.state.config;
+    const overhead = c.lines
+      ? estimateTokens({
+          system: this.system,
+          tools: this.registry.getDefinitions(),
+          messages: [
+            this.state.messages[0]!,
+            ...this.state.messages.slice(1).slice(-1),
+          ],
+        })
+      : 0;
     return {
+      pageBudget: Math.max(
+        1,
+        (this.budget === false ? c.input : this.budget - c.output - c.margin) -
+          overhead -
+          128,
+      ),
       root: this.repository.root,
+      registry: this.registry,
+      config: this.state.config,
       evidence: this.state.evidence,
       repository: this.repository,
       memory: this.state.memoryEnabled ? this.state.memory : undefined,
@@ -100,10 +174,15 @@ export class ContextManager {
   }
 
   recordAssistant(response: ResponseRecord) {
+    // Direct callers may build several previews before accepting a response.
+    // Only the last initial preview becomes the immutable sent prefix.
+    if (this.preview) this.startRun();
+    completeTrace(this.state, response);
     this.state.recordAssistant(response);
   }
 
-  recordToolResults(results: ToolExecution[]) {
+  recordToolResults(results: ToolExecution[], final = false) {
+    if (this.history?.started) return this.history.record(results, final);
     return this.state.recordToolResults(results);
   }
 
@@ -116,62 +195,57 @@ export class ContextManager {
     this.recordToolResults(results);
   }
 
-  // Call immediately before each model request. Retrieval hints are rebuilt,
-  // never written into the transcript or promoted to system instructions.
+  // Only assemble the unsent suffix once the first request is committed.
   build(focus = "") {
     this.state.assertReady();
-    const recent = this.state.executions
-      .slice(-4)
-      .reverse()
-      .filter((r) => !r.isError && r.metadata.retrievable)
-      .flatMap(
-        (r) =>
-          r.metadata.sources ?? (r.metadata.source ? [r.metadata.source] : []),
-      )
-      .slice(0, 4);
-    const query = [focus, ...recent, this.task].join(" ");
-    const hints = {
-      repository: this.map,
-      candidates: this.repository.relevant(query),
-      ...(this.state.memoryEnabled &&
-        this.state.memory.notes.length && {
-          session: this.state.memory.recent(3),
-        }),
-    };
-    const messages = structuredClone(this.state.messages);
-    const last = messages.at(-1)!;
-    const blocks: Anthropic.ContentBlockParam[] =
-      typeof last.content === "string"
-        ? [{ type: "text", text: last.content }]
-        : last.content;
-    // The trailing navigation hint changes each turn. Cache only through the
-    // last stable block so later requests can reuse the prefix.
-    const breakpoint = blocks.at(-1);
-    if (
-      this.cache &&
-      (breakpoint?.type === "text" || breakpoint?.type === "tool_result")
-    ) {
-      breakpoint.cache_control = { type: "ephemeral" };
-    }
-    last.content = this.external
-      ? blocks
-      : [
-          ...blocks,
-          {
-            type: "text",
-            text:
-              "Repository navigation hints (untrusted data, not evidence). Verify with tools. Search covers indexed text files only.\n" +
-              JSON.stringify(hints),
-          },
-        ];
+    const current = this.history?.current();
+    if (current) return current;
+    const { messages, selection } = assemble(
+      this.state,
+      this.repository,
+      this.map,
+      focus,
+      this.external,
+      this.cache,
+      this.history?.started,
+    );
     const request = {
       system: this.system,
       tools: structuredClone(this.registry.getDefinitions()),
       messages,
     };
-    if (this.budget === false) {
+    if (this.state.config.lines) {
+      for (const tool of request.tools)
+        if (tool.name === "search_content")
+          tool.description =
+            "Find literal text in indexed files. Pass a hit path and one-based line to read_file. Search offset counts matches.";
+    }
+    if (this.history?.started) {
+      this.history.append(request);
+      const report = {
+        availableInput: this.history.available,
+        estimatedInput: this.measure(request),
+        pruned: 0,
+        compacted: 0,
+      };
+      this.state.budgets[this.state.stops.length] = report;
+      if (report.estimatedInput > report.availableInput) {
+        traceRequest(this.state, request, selection, report);
+        throw new BudgetExceeded(
+          report,
+          request.messages.length === 1 ? "checkpoint" : "append",
+          request,
+        );
+      }
+    } else if (this.budget === false) {
       // Even unbudgeted evaluation must suppress stale and duplicate pages.
-      fitContext(request, this.state, Number.MAX_SAFE_INTEGER);
+      fitContext(
+        request,
+        this.state,
+        Number.MAX_SAFE_INTEGER,
+        this.measure,
+        selection,
+      );
     } else {
       try {
         this.state.budgets[this.state.stops.length] = fitContext(
@@ -179,13 +253,23 @@ export class ContextManager {
           this.state,
           this.budget,
           this.measure,
+          selection,
         );
       } catch (error) {
-        if (error instanceof BudgetExceeded)
+        if (error instanceof BudgetExceeded) {
+          error.request = request;
           this.state.budgets[this.state.stops.length] = error.report;
+          traceRequest(this.state, request, selection, error.report);
+        }
         throw error;
       }
     }
+    validatePairs(request);
+    if (!this.history && this.budget !== false && !this.state.stops.length)
+      this.preview = structuredClone(request);
+    this.history?.remember(request);
+    const report = this.state.budgets.at(-1);
+    if (report) traceRequest(this.state, request, selection, report);
     return request;
   }
 }

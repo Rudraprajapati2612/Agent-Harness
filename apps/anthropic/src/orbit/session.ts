@@ -1,21 +1,23 @@
+import { objectives, related } from "../ContextManager/assembler";
 import type { AgentState } from "../agent/state";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdir, readFile, readdir, writeFile, rename } from "node:fs/promises";
 import { redact } from "../agent/agent";
-import { DEFAULT_BUDGET } from "../ContextManager/budget";
+import { MODEL, contextConfig } from "../ContextManager/config";
 import type Anthropic from "@anthropic-ai/sdk";
 
-export const capacity = Number(process.env.AGENT_BUDGET ?? DEFAULT_BUDGET);
-export const model = "anthropic/claude-haiku-5-5";
+export const capacity = contextConfig().window;
+export const model = MODEL;
 interface Dialogue {
   user: boolean;
   text: string;
   incomplete?: boolean;
-  reason?: "max_tokens";
+  reason?: "max_tokens" | "context_budget";
   sources?: {
     path: string;
     range?: [number, number];
+    unit?: "lines";
     unverified?: string;
     requiresFreshRead: true;
   }[];
@@ -31,6 +33,7 @@ export function fresh() {
       tools: 0,
       seconds: 0,
       capacity,
+      rejected: undefined as [number, number] | undefined,
       input: undefined as number | undefined,
       output: undefined as number | undefined,
       cached: undefined as number | undefined,
@@ -49,7 +52,7 @@ export function safeDialogue(value: string, state: AgentState) {
     if (
       r.file &&
       !r.metadata.truncated &&
-      !r.metadata.offset &&
+      r.file.range[0] === 0 &&
       r.content.trim().length > 0 &&
       text.includes(redact(r.content.trim()))
     ) {
@@ -82,11 +85,13 @@ export function commitDialogue(
 ) {
   if (
     state.dialogueCommitted ||
-    (reason !== "max_tokens" && (reason !== "end_turn" || !visible))
+    (reason !== "max_tokens" &&
+      reason !== "context_budget" &&
+      (reason !== "end_turn" || !visible))
   )
     return false;
   const answer: Dialogue = { user: false, text: safeDialogue(visible, state) };
-  if (reason === "max_tokens") {
+  if (reason === "max_tokens" || reason === "context_budget") {
     answer.incomplete = true;
     answer.reason = reason;
     answer.sources = [];
@@ -96,7 +101,7 @@ export function commitDialogue(
     );
     for (const e of ranked) {
       if (e.status === "invalid" || e.result.isError) continue;
-      const { path, range, unverified } = store.reference(e);
+      const { path, range, unit, unverified } = store.reference(e);
       if (
         !path ||
         answer.sources.some(
@@ -110,6 +115,7 @@ export function commitDialogue(
       const source = {
         path: safeDialogue(path, state),
         range,
+        unit,
         unverified: unverified ? safeDialogue(unverified, state) : undefined,
         requiresFreshRead: true as const,
       };
@@ -129,20 +135,55 @@ export function commitDialogue(
 }
 
 export function restoreDialogue(data: Session, state: AgentState) {
+  const constraint =
+    /\b(must|never|only|avoid|instead|correction|do not|don't|always|require|without|please keep|actually|restrict|no changes)\b/i;
   const previous = data.messages
-    .slice(-16)
+    .slice(state.config.dynamic ? 0 : -16)
     .map((m) => ({ ...m, sources: m.sources?.slice() }));
+  if (state.config.dynamic) {
+    const follow = objectives(state.task).follow;
+    for (let i = previous.length - 2; i >= 0; i -= 2) {
+      const user = previous[i]!,
+        answer = previous[i + 1]!;
+      if (
+        constraint.test(user.text) ||
+        (i === previous.length - 2 && (follow || answer.incomplete))
+      )
+        continue;
+      if (!related(state.task, user.text + " " + answer.text))
+        previous.splice(i, 2);
+    }
+    state.optionalHistory =
+      !follow &&
+      !previous.some(
+        (m) => m.incomplete || (m.user && constraint.test(m.text)),
+      );
+  }
   const size = () => Buffer.byteLength(JSON.stringify(previous));
-  while (previous.length > 2 && size() > capacity) previous.splice(0, 2);
+  const cap = state.config.window;
+  while (previous.length > 2 && size() > cap) {
+    const index = previous.findIndex(
+      (m, i) =>
+        m.user &&
+        i < previous.length - 2 &&
+        (!state.config.dynamic || !constraint.test(m.text)),
+    );
+    if (index < 0) break;
+    previous.splice(index, 2);
+  }
   if (!previous.length) return;
   // Keep the cutoff and citations even when a long answer exceeds replay space.
-  while (size() > capacity) {
-    const longest = previous.reduce((a, b) =>
+  while (size() > cap) {
+    const optional = previous.filter(
+      (m) => !state.config.dynamic || !m.user || !constraint.test(m.text),
+    );
+    if (!optional.length) break;
+    const longest = optional.reduce((a, b) =>
       a.text.length > b.text.length ? a : b,
     );
     if (longest.text.length < 32) {
       if (previous.at(-1)?.sources?.pop()) continue;
-      return;
+      break;
     }
     longest.text =
       longest.text.slice(0, Math.floor(longest.text.length * 0.75)) + "…";
@@ -189,6 +230,15 @@ export class Store {
       "state",
       "orbit",
       new Bun.CryptoHasher("sha256").update(root).digest("hex"),
+    );
+  }
+  async saveFailure(failure: NonNullable<AgentState["failure"]>) {
+    const dir = join(this.dir, "diagnostics");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(dir, crypto.randomUUID() + ".json"),
+      JSON.stringify(failure),
+      { flag: "wx", mode: 0o600 },
     );
   }
   async save(data: Session) {

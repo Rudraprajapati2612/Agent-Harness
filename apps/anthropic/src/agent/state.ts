@@ -1,3 +1,5 @@
+import { formatResult } from "../tools/core/format";
+import { contextConfig } from "../ContextManager/config";
 import { EvidenceStore } from "../memory/evidence";
 import { SessionMemory } from "../memory/session";
 import type { BudgetReport } from "../ContextManager/budget";
@@ -10,6 +12,15 @@ export type ResponseRecord = Pick<
 > & { usage?: Partial<Anthropic.Usage> };
 
 export class AgentState {
+  // First raw exchange represented in the current append-only transcript.
+  historyStart?: number;
+  resets = 0;
+  rereadLoops = 0;
+  failure?: import("../ContextManager/diagnostics").BudgetFailure;
+  previousPayload = new Map<string, bigint>();
+  userTurn = 1;
+  readonly traces: import("../ContextManager/diagnostics").Trace[] = [];
+  optionalHistory = false;
   dialogueCommitted = false;
   readonly memory = new SessionMemory();
   readonly budgets: BudgetReport[] = [];
@@ -34,6 +45,7 @@ export class AgentState {
     readonly task: string,
     readonly memoryEnabled = true,
     readonly evidence = new EvidenceStore(),
+    readonly config = contextConfig(),
   ) {
     this.messages = [{ role: "user", content: task }];
   }
@@ -49,6 +61,13 @@ export class AgentState {
     const content = structuredClone(response.content);
     for (const b of content) if (b.type === "text") this.evidence.link(b.text);
     this.pending = content.filter((block) => block.type === "tool_use");
+    if (response.stop_reason === "tool_use") {
+      const ids = new Set(this.executions.map((r) => r.id));
+      for (const call of this.pending) {
+        if (ids.has(call.id)) throw Error("Duplicate tool call ID");
+        ids.add(call.id);
+      }
+    }
     this.messages.push({ role: "assistant", content });
     this.stops.push(response.stop_reason);
     const u = response.usage;
@@ -89,10 +108,10 @@ export class AgentState {
     });
   }
 
-  recordToolResults(results: ToolExecution[]) {
+  recordToolResults(results: ToolExecution[], bodies?: string[]) {
     const ordered = this.orderedResults(results);
     const turn = this.stops.length;
-    const blocks = ordered.map((result): Anthropic.ToolResultBlockParam => {
+    const blocks = ordered.map((result, i): Anthropic.ToolResultBlockParam => {
       const { id, name, content, metadata, isError } = result;
       this.executions.push(result);
       if (this.memoryEnabled) this.memory.observe(turn, result);
@@ -107,14 +126,7 @@ export class AgentState {
         type: "tool_result",
         tool_use_id: id,
         is_error: isError,
-        // Web tools already include provenance and pagination in their JSON.
-        content:
-          !isError &&
-          (name === "web_fetch" ||
-            name === "web_search" ||
-            name === "web_scrape")
-            ? content
-            : JSON.stringify({ content, metadata }),
+        content: bodies?.[i] ?? formatResult(result, this.config),
       };
     });
     ordered.forEach((r, i) =>

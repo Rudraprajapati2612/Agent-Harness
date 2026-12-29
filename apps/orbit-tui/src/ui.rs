@@ -39,14 +39,18 @@ fn status(a: &App, w: usize) -> Row {
         ))
     }
     r.push_span(s(cost(u.cost), AMBER));
-    r.push_span(s(
-        format!("  ctx {}%", num(p)),
-        match p {
-            Some(90..) => FAIL,
-            Some(70..) => WARN,
-            _ => CYAN,
-        },
-    ));
+    if let Some((size, allowance)) = u.rejected {
+        r.push_span(s(format!("  rejected {size}/{allowance}"), FAIL));
+    } else {
+        r.push_span(s(
+            format!("  ctx {}%", num(p)),
+            match p {
+                Some(90..) => FAIL,
+                Some(70..) => WARN,
+                _ => CYAN,
+            },
+        ));
+    }
     let mut l = Line::from(s(format!("◎ {}  ", a.mode.to_uppercase()), BRAND).bold());
     let free = w.saturating_sub(l.width() + r.width() + 1);
     let model = if w < 96 || !a.welcome() {
@@ -168,7 +172,7 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
         let n = v.min(100) as usize / 5;
         format!("{}{} {v}%", "█".repeat(n), "░".repeat(20 - n))
     });
-    let groups = [
+    let mut groups = [
         vec![
             ("TOKEN USAGE", String::new()),
             ("Input tokens", num(u.input)),
@@ -212,6 +216,9 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
             ),
         ],
     ];
+    if let Some((size, allowance)) = u.rejected {
+        groups[2].push(("Rejected input", format!("{size} / {allowance}")));
+    }
     let cols = if w >= 92 { 2 } else { 1 };
     for chunk in groups.chunks(cols) {
         for i in 0..chunk[0].len() {

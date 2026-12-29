@@ -8,7 +8,7 @@ export async function runToolResult(
   context: ToolContext,
   name: string,
   input: unknown,
-  registry: ToolRegistry = defaultRegistry,
+  registry: ToolRegistry = context.registry ?? defaultRegistry,
 ): Promise<ToolResult> {
   const tool = registry.get(name);
   return tool.executeResult
@@ -35,7 +35,7 @@ export interface ToolExecution extends ToolResult {
 export async function executeCall(
   context: ToolContext,
   call: { id: string; name: string; input: unknown },
-  registry: ToolRegistry = defaultRegistry,
+  registry: ToolRegistry = context.registry ?? defaultRegistry,
 ): Promise<ToolExecution> {
   const { id, name, input } = call;
   const start = performance.now();
@@ -54,7 +54,14 @@ export async function executeCall(
           : "Tool failed. Check the tool name, access and input.",
     );
   }
-  if (name === "write_file" || name === "run_command")
+  const recovery =
+    context.config?.filter &&
+    typeof input === "object" &&
+    input &&
+    "command" in input &&
+    typeof input.command === "string" &&
+    input.command.startsWith(":orbit-output ");
+  if (name === "write_file" || (name === "run_command" && !recovery))
     context.evidence?.invalidate();
   return {
     id,

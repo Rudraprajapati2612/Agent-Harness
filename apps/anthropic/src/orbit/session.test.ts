@@ -152,3 +152,90 @@ test("offline SDK cutoff, disk resume and follow-up make exactly three provider 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("context rejection reports size, persists safe diagnostics and restores visible findings", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-budget-"));
+  await writeFile(join(root, "input.txt"), "fixture value");
+  const child = spawn(
+    process.execPath,
+    [
+      "--no-env-file",
+      "--preload",
+      join(import.meta.dir, "stream.fixture.ts"),
+      join(import.meta.dir, "../orbit.ts"),
+    ],
+    {
+      env: {
+        HOME: root,
+        PATH: process.env.PATH,
+        ORBIT_ROOT: root,
+        ORBIT_FIXTURE_BUDGET: "1",
+        ORBIT_MAX_CONTEXT_RESETS: "1",
+        AICREDITS_API_KEY: "offline-fixture",
+      },
+    },
+  );
+  const lines = createInterface({ input: child.stdout })[
+    Symbol.asyncIterator
+  ]();
+  const send = (data: object) =>
+    child.stdin.write(JSON.stringify({ v: 1, ...data }) + "\n");
+  async function until(type: string) {
+    for (let i = 0; i < 60; i++) {
+      const line = await lines.next();
+      if (line.done) throw Error("EOF");
+      const e = JSON.parse(line.value);
+      if (e.type === type) return e;
+      if (e.type === "error") throw Error(e.text);
+    }
+    throw Error("Missing event");
+  }
+  try {
+    send({ type: "initialize" });
+    const { session } = await until("ready");
+    send({ type: "submit", id: 1, text: "read input" });
+    const rejection = await until("error");
+    expect(rejection.text).toMatch(/context_budget .*rejected \d+ \/ 26880/);
+    const dir = join(
+      root,
+      ".local",
+      "state",
+      "orbit",
+      new Bun.CryptoHasher("sha256").update(root).digest("hex"),
+      "diagnostics",
+    );
+    const files = await Array.fromAsync(new Bun.Glob("*.json").scan(dir));
+    expect(files).toHaveLength(1);
+    const raw = await Bun.file(join(dir, files[0]!)).text();
+    const failure = JSON.parse(raw);
+    expect(failure).toMatchObject({
+      guard: "append",
+      availableInput: 26880,
+      config: { dynamic: false, diagnostics: false },
+      resets: 1,
+    });
+    expect(failure.components.opaque).toBeGreaterThan(26880);
+    expect(failure.estimatedInput).toBeGreaterThan(26880);
+    for (const secret of [
+      "fixture value",
+      "input.txt",
+      "offline-fixture",
+      "private",
+      "partial claim",
+    ])
+      expect(raw).not.toContain(secret);
+    send({ type: "resume", session });
+    const { messages } = await until("history");
+    expect(messages[0].text).toBe("read input");
+    expect(messages[1].reason).toBe("context_budget");
+    expect(messages[1].text).toContain("input.txt:1 partial claim");
+    expect(JSON.stringify(messages)).not.toContain("private");
+    await until("ready");
+    send({ type: "submit", id: 2, text: "continue" });
+    await until("done");
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await rm(root, { recursive: true, force: true });
+  }
+});

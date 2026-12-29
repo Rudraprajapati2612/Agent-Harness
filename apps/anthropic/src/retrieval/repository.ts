@@ -34,6 +34,7 @@ export interface Match {
   line?: number;
   offset?: number;
   excerpt?: string;
+  clipped?: boolean;
 }
 
 // A bounded, read-only snapshot for a single task. ripgrep handles nested
@@ -183,6 +184,7 @@ export class RepositoryIndex {
     kind: "files" | "content",
     query: string,
     scope?: string,
+    compact = false,
   ): Generator<Match> {
     if (!query) throw new Error("Empty query");
     for (const doc of this.documents) {
@@ -200,6 +202,26 @@ export class RepositoryIndex {
         const offset = doc.text.indexOf(query, start);
         if (offset < 0) break;
         for (let i = start; i < offset; i++) if (doc.text[i] === "\n") line++;
+        if (compact) {
+          const from = doc.text.lastIndexOf("\n", offset - 1) + 1;
+          const newline = doc.text.indexOf("\n", offset);
+          const to = newline < 0 ? doc.text.length : newline;
+          const clipped = to - from > 480;
+          yield {
+            path: doc.path,
+            line,
+            offset,
+            clipped,
+            excerpt: doc.text
+              .slice(
+                clipped ? Math.max(from, offset - 120) : from,
+                clipped ? Math.min(to, offset + query.length + 120) : to,
+              )
+              .replace(/\r$/, ""),
+          };
+          start = to;
+          continue;
+        }
         yield {
           path: doc.path,
           line,

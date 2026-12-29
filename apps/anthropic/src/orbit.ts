@@ -1,8 +1,5 @@
-import {
-  BudgetExceeded,
-  estimateTokens,
-  OUTPUT_TOKENS,
-} from "./ContextManager/budget";
+import { GATEWAY, contextConfig } from "./ContextManager/config";
+import { BudgetExceeded, estimateTokens } from "./ContextManager/budget";
 import { EvidenceStore } from "./memory/evidence";
 import { PageCache } from "./memory/pages";
 import type { AgentState } from "./agent/state";
@@ -67,6 +64,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
   const start = performance.now();
   const elapsed = () => (performance.now() - start) / 1000;
   const u = session.usage;
+  u.rejected = undefined;
   let end: Record<string, unknown> = {
     type: "error",
     text: "Agent failed. Check workspace access, ripgrep and AGENT_BUDGET.",
@@ -210,7 +208,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       return;
     }
     const client = new Anthropic({
-      baseURL: "https://api.aicredits.in",
+      baseURL: GATEWAY,
       apiKey: null,
       authToken: process.env.AICREDITS_API_KEY,
       maxRetries: 0,
@@ -229,6 +227,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         );
       return request;
     }
+    const config = contextConfig();
     const manager: ContextManager = await ContextManager.initialize({
       root,
       task: text,
@@ -236,9 +235,10 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       memory: !external,
       cache: process.env.AGENT_CACHE === "1",
       budget: capacity,
+      config,
       measure: (request) =>
         estimateTokens({
-          ...adapt({ model, max_tokens: OUTPUT_TOKENS, ...request }),
+          ...adapt({ model, max_tokens: config.output, ...request }),
           stream: true,
         }),
       evidence: external ? undefined : evidence,
@@ -248,6 +248,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       for (const note of session.notes.slice(-5))
         manager.state.memory.add(note, []);
     state = manager.state;
+    state.userTurn = id;
     if (!external) restoreDialogue(session, state);
     const costBefore = u.cost ?? 0;
     const result = await runAgent({
@@ -333,14 +334,25 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       },
       async send(request) {
         signal.throwIfAborted();
-        const prepared = JSON.parse(
-          redact(JSON.stringify(adapt({ ...request }))),
-        );
+        const outgoing = adapt({ ...request });
+        const serialized = JSON.stringify(outgoing);
+        const safe = redact(serialized);
+        const prepared = JSON.parse(safe);
+        // Never forward a modified signed assistant exchange.
+        if (
+          safe !== serialized &&
+          outgoing.messages.some(
+            (m, i) =>
+              m.role === "assistant" &&
+              JSON.stringify(m) !== JSON.stringify(prepared.messages[i]),
+          )
+        )
+          throw Error("Unsafe assistant replay");
         const report = manager.state.budgets.at(-1);
         if (report) {
           report.estimatedInput = estimateTokens({ ...prepared, stream: true });
           if (report.estimatedInput > report.availableInput)
-            throw new BudgetExceeded(report);
+            throw new BudgetExceeded(report, "redacted", prepared);
         }
         const message = crypto.randomUUID();
         if (visible) visible += "\n\n";
@@ -389,6 +401,13 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           throw error;
         });
         flush(true);
+        const trace = manager.state.traces.at(-1);
+        if (
+          trace &&
+          stream.request_id &&
+          /^[a-zA-Z0-9_-]{1,128}$/.test(stream.request_id)
+        )
+          trace.providerRequestId = redact(stream.request_id);
         account(u, response.usage);
         emit({ type: "usage", usage: u });
         return response;
@@ -398,7 +417,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       session.notes = manager.state.memory.notes
         .slice(-20)
         .map((n) => safeDialogue(n.text, manager.state));
-    if (result.reason === "max_tokens")
+    if (result.reason === "max_tokens" || result.reason === "context_budget")
       incomplete = commitDialogue(
         session,
         result.state,
@@ -406,7 +425,26 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         result.reason,
       );
     if (result.reason !== "end_turn") {
-      end = { type: "error", text: "Agent stopped · " + result.reason };
+      const failure = result.state.failure;
+      let detail = "";
+      if (failure) {
+        u.rejected = [failure.estimatedInput, failure.availableInput];
+        detail =
+          " · rejected " +
+          failure.estimatedInput +
+          " / " +
+          failure.availableInput +
+          " input tokens (" +
+          failure.guard +
+          ")";
+        await store.saveFailure(failure).catch(() => {
+          detail += " · diagnostic save failed";
+        });
+      }
+      end = {
+        type: "error",
+        text: "Agent stopped · " + result.reason + detail,
+      };
       return;
     }
     if (
@@ -470,6 +508,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         JSON.stringify({
           id,
           ...state?.evidence.stats,
+          requests: state?.traces,
           persistence,
           incompleteSaved: Number(incomplete && persistence === "saved"),
         }),

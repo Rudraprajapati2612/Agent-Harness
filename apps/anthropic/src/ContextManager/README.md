@@ -17,9 +17,10 @@ execution. Each task has a separate `AgentState` and `SessionMemory`.
 
 1. `ContextManager.initialize({ root, task })` loads the project rules, directory
    listing, tool registry and a read-only repository snapshot.
-2. `manager.build(focus?)` prepares a fresh request using the original task,
-   complete previous exchanges, recent sources, notes and ranked file hints.
-   Only the prepared copy receives navigation hints or budget edits.
+2. `runAgent` calls `manager.startRun()` before the first `build()` to register
+   the task-local recovery tool. Each subsequent build appends one exchange
+   to the last sent messages or starts a new checkpoint. Earlier messages,
+   cache markers and navigation hints remain unchanged within each history.
 3. `manager.recordAssistant(response)` saves every assistant response including
    the final one. It tracks stop reasons, input, output, cache reads and writes.
 4. For a tool-use response, pass each call to
@@ -54,13 +55,30 @@ execution. Each task has a separate `AgentState` and `SessionMemory`.
 
 `AGENT_BUDGET` defaults to 32,000 estimated tokens, including 4,096 reserved
 for output and 1,024 for safety. The local estimate uses serialized UTF-8 bytes
-divided by three. Actual usage comes from the model response. Older recoverable
-results are pruned first. Under further pressure entire old exchanges become a
-bounded digest of call IDs, sources, statuses and excerpts. The task and latest
-exchange stay intact. If they cannot fit, the agent stops with `context_budget`.
-Raw messages remain available in state.
+divided by three. Actual usage comes from the model response.
 
-`AGENT_CACHE=1` adds an ephemeral cache breakpoint before the changing hints.
+Before recording a batch, Orbit measures the sent prefix, assistant response,
+empty result wrappers and any final-answer instruction. Each call gets a
+result or a continuation. Small results return unused space to the batch.
+Partial file reads give the next `read_file` arguments in the active units.
+Other cuts use `read_tool_output` with a task-local ID and UTF-16 offset
+into captured output. This never repeats the original action.
+
+`ORBIT_CONTEXT_WATERMARK_PERCENT` defaults to 90 percent of available input
+(24,192 tokens). When even the minimum batch would cross that target, the
+next request starts with one user message containing the task, requirements,
+unverified findings, ranges, open items and bounded excerpts. Two consecutive
+batches of previously read pages prompt an answer and can also cause a reset.
+`ORBIT_MAX_CONTEXT_RESETS` defaults to 3 per task. After the cap, the hard
+input guard still applies. The twentieth request asks for a final answer.
+
+On `context_budget`, Orbit saves the task and visible partial answer under the
+same history settings as `max_tokens`. The TUI shows rejected input versus
+allowance. Even with optional tracing off, content-free rejection details go
+to `~/.local/state/orbit/<workspace hash>/diagnostics/` or the standalone
+session's `context-failure.json`. Standalone raw debug logs remain separate.
+
+`AGENT_CACHE=1` adds up to four ephemeral breakpoints per history.
 Verify gateway support and cache usage in session logs. Caching is off by default.
 
 ## Verification and comparison

@@ -83,6 +83,7 @@ export async function shell(
   root: string,
   command: string,
   signal: AbortSignal,
+  filter = false,
 ) {
   signal.throwIfAborted();
   if (process.platform === "win32") throw Error("POSIX shell required");
@@ -97,11 +98,15 @@ export async function shell(
     stdio: ["ignore", "pipe", "pipe"],
     env,
   });
-  let output = "";
+  let output = "",
+    tail = "",
+    truncated = false;
   for (const stream of [proc.stdout, proc.stderr])
     stream.on("data", (buf) => {
-      if (output.length < 8192)
-        output += buf.toString().slice(0, 8192 - output.length);
+      const chunk = buf.toString();
+      if (output.length + chunk.length > 8192) truncated = true;
+      tail = (tail + chunk).slice(-4096);
+      if (output.length < 8192) output += chunk.slice(0, 8192 - output.length);
     });
   const stop = () => {
     if (proc.pid)
@@ -116,7 +121,15 @@ export async function shell(
       proc.once("close", (code) => resolve(code ?? -1));
     });
     signal.throwIfAborted();
-    return { status, output: redact(output) };
+    return {
+      status,
+      output: redact(
+        truncated && filter
+          ? output.slice(0, 4096) + "\n[capture gap]\n" + tail
+          : output,
+      ),
+      truncated,
+    };
   } finally {
     signal.removeEventListener("abort", stop);
   }
@@ -206,7 +219,16 @@ export function actions(
     description:
       "Run a single POSIX shell command after explicit user approval. Never include credentials.",
     schema: z.object({ command: z.string().min(1).max(500) }),
-    async execute({ command }) {
+    async execute({ command }, context) {
+      if (context.config?.filter && command.startsWith(":orbit-output ")) {
+        const entry = context.evidence?.entries.get(command.slice(14));
+        if (entry?.result.name !== "run_command")
+          throw Error("Unknown command");
+        return JSON.stringify({
+          ...JSON.parse(entry.result.content),
+          recovered: true,
+        });
+      }
       await gate.ask(
         id,
         signal,
@@ -216,8 +238,17 @@ export function actions(
         "Run a shell command in the current workspace.",
         "Runs /bin/sh -c with your user privileges. Commands may modify files or access the network.",
       );
-      const { status, output } = await shell(root, command, signal);
-      return JSON.stringify({ status, output });
+      const { status, output, truncated } = await shell(
+        root,
+        command,
+        signal,
+        context.config?.filter,
+      );
+      return JSON.stringify({
+        status,
+        output,
+        ...(context.config?.filter && { truncated }),
+      });
     },
   });
   const write = defineTool({

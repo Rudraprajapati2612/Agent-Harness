@@ -1,22 +1,24 @@
 import { updateNotesTool, readNotesTool } from "./notes";
 import { searchFilesTool, searchContentTool } from "./filesystem/search";
 import { ToolRegistry } from "./core/registry";
-import { listFileTool } from "./filesystem/list_file";
-import { readfileTool } from "./filesystem/read_file";
+import { listingTool } from "./filesystem/list_file";
+import { readfileTool, lineReadTool } from "./filesystem/read_file";
 import { webTools, type WebOptions } from "./web_search/web";
 
 export function createRegistry({
   web = true,
   memory = false,
   local = true,
+  filter = false,
+  lines = false,
   search = true,
   options = {} as WebOptions,
 } = {}) {
   const registry = new ToolRegistry();
   if (local)
     for (const tool of [
-      listFileTool,
-      readfileTool,
+      listingTool(filter),
+      lines ? lineReadTool : readfileTool,
       searchFilesTool,
       searchContentTool,
     ])
