@@ -312,7 +312,12 @@ test("offline agent uses exactly two requests and records numeric diagnostics", 
     root,
     task: "inspect main.ts",
     logDir: join(dir, "logs"),
-    config: contextConfig({ ...all, ...caps, ORBIT_EXPANDED_OUTPUT: "1" }),
+    config: contextConfig({
+      ...all,
+      ...caps,
+      ORBIT_EXPANDED_OUTPUT: "1",
+      ORBIT_OUTPUT_CONTINUATION: "0",
+    }),
     send: async (req) => {
       n++;
       expect(req.max_tokens).toBe(8192);

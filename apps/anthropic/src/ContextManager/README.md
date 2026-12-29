@@ -4,7 +4,7 @@ From `apps/anthropic`, install workspace dependencies and ensure Bun and
 ripgrep (`rg`) are on PATH. Run `bun run agent ../.. "Explain the read_file tool"`
 to start a paid session through the configured AICredits gateway. Keep credentials
 in the environment. The CLI uses Claude Haiku 5.5 with 20 turns and 4,096 output
-tokens per request. Incomplete outputs are reported without automatic retries.
+tokens per request by default. Budgeted runs can use one of those turns to finish a truncated answer.
 
 Each session writes requests, responses, timings, results and final state under
 `logs/<session-id>/`. These files can contain source text and model output.
@@ -62,7 +62,14 @@ instead of the fixed presets. Set `ORBIT_VERIFIED_ROUTE` to
 `https://api.aicredits.in/v1/messages#anthropic/claude-haiku-5.5` and
 supply both `ORBIT_VERIFIED_WINDOW` (combined context) and
 `ORBIT_VERIFIED_OUTPUT` (maximum generation) as positive integers.
-These are operator-supplied limits. Orbit does not query the gateway.
+These are operator-supplied limits. Orbit does not query the gateway at startup.
+From `apps/anthropic`, run `bun --no-env-file src/orbit/gateway-limits.ts`
+to check the configured model's catalog metadata without a generation.
+A null output limit means the catalog did not supply it. On 2026-12-29
+the catalog reported 1,000,000 context tokens and a one-word Messages
+probe accepted `max_tokens=128000`. The probe generated four tokens.
+It did not test sustained output, streaming limits or a full context.
+The catalog also listed a higher price tier above 100,000 input tokens.
 Remove `AGENT_BUDGET` and `ORBIT_OUTPUT_TOKENS` to use the full
 confirmed limits, or leave them set as lower caps. The two expansion
 flags are ignored in adaptive mode.
@@ -72,7 +79,33 @@ with `ORBIT_SAFETY_MARGIN`. Fitting protects 1/8 of context for output,
 up to the output cap. Each request can use additional free space for
 generation up to that cap. Orbit rechecks the streaming envelope after
 redaction. Saved request usage records the requested `outputLimit` and
-actual `output`. This does not retry an incomplete response.
+actual `output`, phase, stop reason and thinking token count when reported.
+
+## Synthesis and continuation
+
+A completed progress plan in the synthesizing phase, two consecutive
+repeated page batches or the last turn switch the next request to an
+answer-only stage. A pending, blocked or stale item prevents the progress
+trigger. Orbit requests no tools and rejects any attempted action in this
+stage. The answer should cover deliverables and disclose remaining gaps.
+
+If a budgeted request stops at `max_tokens`, Orbit can spend one additional
+request within the 20-turn limit. It reuses the last valid request, adds
+a bounded tail of visible text and asks for the missing answer without
+tools. No truncated tool arguments or thinking blocks are replayed. When
+no text was produced, Orbit asks for a concise answer from existing evidence.
+Continuation output is buffered to remove exact overlap and joins the same
+visible answer. A second cutoff, empty response, missing input room or
+failed continuation leaves the partial answer incomplete. Set
+`ORBIT_OUTPUT_CONTINUATION=0` to disable this extra generation.
+Retrieval-only benchmarks keep the original single-attempt behavior.
+
+Progress updates are atomic. Use the original source tool call IDs from
+previous completed batches. Errors identify the rejected item and evidence
+index or schema field, and suggest how to retry. Enable
+`ORBIT_CONTEXT_DIAGNOSTICS=1` for tool success flags, known operation names,
+phase, output limit, visible character counts and reported thinking tokens.
+
 
 Before recording a batch, Orbit measures the sent prefix, assistant response,
 empty result wrappers and any final-answer instruction. Each call gets a

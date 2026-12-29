@@ -8,6 +8,7 @@ export { OUTPUT_TOKENS, DEFAULT_BUDGET } from "./config";
 export type RequestContext = {
   system: string | Anthropic.TextBlockParam[];
   tools: Anthropic.Tool[];
+  tool_choice?: { type: "none" };
   messages: Anthropic.MessageParam[];
 };
 

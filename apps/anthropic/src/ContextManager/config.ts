@@ -60,6 +60,7 @@ export function contextConfig(env: Env = process.env) {
     throw new RangeError("No input budget after output and safety reserves");
   return {
     mode,
+    continueOutput: env.ORBIT_OUTPUT_CONTINUATION !== "0",
     reserve,
     expandedContext: expanded,
     expandedOutput: flag("EXPANDED_OUTPUT"),

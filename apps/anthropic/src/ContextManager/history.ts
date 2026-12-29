@@ -80,19 +80,24 @@ export class History {
     }
     this.repeated = reads.length && !novel ? this.repeated + 1 : 0;
     if (this.repeated === 2) s.rereadLoops++;
-    this.directive = final || this.repeated >= 2 ? answer : "";
+    this.directive = "";
     const progress = s.memory.progress.snapshot(s.evidence);
     const ready =
       progress.phase === "synthesizing" &&
+      progress.items.length > 0 &&
+      !ordered.some((r) => r.isError) &&
       !progress.items.some(
         (item) =>
           item.stale || item.status === "pending" || item.status === "blocker",
       );
-    if (
-      !this.directive &&
-      (ready ||
-        this.repeated ||
-        (s.budgets.at(-1)?.estimatedInput ?? 0) >= this.watermark * 0.8)
+    if (final || this.repeated >= 2 || ready) {
+      s.phase = "synthesis";
+      this.directive =
+        answer +
+        " Cover each requested deliverable, cite supporting evidence and synthesize the answer now. Skip process commentary.";
+    } else if (
+      this.repeated ||
+      (s.budgets.at(-1)?.estimatedInput ?? 0) >= this.watermark * 0.8
     )
       this.directive =
         "Compare evidence against each requested deliverable. If covered, synthesize the answer now. Otherwise investigate only specific remaining gaps. Report uncertainty.";
@@ -117,8 +122,11 @@ export class History {
       content: "",
     }));
     if (this.directive) wrappers.push({ type: "text", text: this.directive });
+    const choice =
+      s.phase === "synthesis" ? { tool_choice: { type: "none" as const } } : {};
     const empty = this.measure({
       ...prefix,
+      ...choice,
       messages: [
         ...prefix.messages,
         assistant,
@@ -150,7 +158,7 @@ export class History {
         // In that case reset() skips the pair, so defer every result at origin.
         if (ordered.some((r) => s.evidence.invalidFile(r))) return 0;
         const { initial } = this.checkpointMessage();
-        const request = { ...prefix, messages: [initial] };
+        const request = { ...prefix, ...choice, messages: [initial] };
         const emptyPair = this.measure({
           ...request,
           messages: [
@@ -210,6 +218,8 @@ export class History {
   // Only the new pair may be decorated. Never move a cache marker or navigation
   // block in an earlier request. Anthropic allows up to four breakpoints.
   append(request: RequestContext) {
+    if (this.state.phase === "synthesis")
+      request.tool_choice = { type: "none" };
     if (this.checkpoint) {
       this.reset(request);
       this.checkpoint = false;

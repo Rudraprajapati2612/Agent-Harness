@@ -27,6 +27,8 @@ interface Item {
   compressed: boolean;
   replayed: boolean;
   tool?: {
+    operation: string;
+    failed: boolean;
     raw: number;
     filtered: number;
     removed: number;
@@ -40,6 +42,11 @@ interface Item {
   };
 }
 export interface Trace {
+  phase: AgentState["phase"];
+  outputLimit?: number;
+  thinkingTokens?: number;
+  visibleChars?: number;
+  toolCalls?: number;
   requestId: string;
   providerRequestId?: string;
   iteration: number;
@@ -192,7 +199,7 @@ export function traceRequest(
     hints ? "navigation" : selection.hint ? "pressure" : "no navigation needed",
   );
   if (hints && selection.hint) replay(navigation, selection.hint.text);
-  for (let i = state.historyStart ?? 1; i < state.messages.length; i += 2) {
+  for (let i = state.historyStart ?? 1; i + 1 < state.messages.length; i += 2) {
     const a = state.messages[i]!,
       u = state.messages[i + 1]!,
       latest = i === state.messages.length - 2;
@@ -246,6 +253,25 @@ export function traceRequest(
       if (out !== undefined) replay(item, out);
       const l = r.metadata.lines;
       item.tool = {
+        operation: [
+          "read_file",
+          "search_files",
+          "list_files",
+          "search_content",
+          "read_notes",
+          "update_notes",
+          "read_pending_work",
+          "read_evidence",
+          "read_tool_output",
+          "update_progress",
+          "web_fetch",
+          "web_search",
+          "write_file",
+          "run_command",
+        ].includes(r.name)
+          ? r.name
+          : "other",
+        failed: r.isError,
         raw,
         filtered,
         removed: Math.max(0, raw - filtered),
@@ -284,6 +310,7 @@ export function traceRequest(
   state.previousPayload = fingerprints;
   state.traces[iteration - 1] = {
     requestId: crypto.randomUUID(),
+    phase: state.phase,
     iteration,
     recovery:
       state.lastReset?.request === iteration ? state.lastReset : undefined,
@@ -314,6 +341,14 @@ export function completeTrace(state: AgentState, response: ResponseRecord) {
     trace.estimationError = trace.selected - trace.actualInput;
   }
   trace.actualOutput = u?.output_tokens;
+  trace.thinkingTokens = u?.output_tokens_details?.thinking_tokens ?? undefined;
+  trace.visibleChars = response.content.reduce(
+    (total, b) => total + (b.type === "text" ? b.text.length : 0),
+    0,
+  );
+  trace.toolCalls = response.content.filter(
+    (b) => b.type === "tool_use",
+  ).length;
 }
 
 // Always available on rejection, even if tracing was off. No paths, IDs,

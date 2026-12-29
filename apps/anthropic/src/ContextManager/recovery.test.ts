@@ -201,3 +201,72 @@ test("progress survives reset, tracks invalid evidence and guides synthesis with
     ).isError,
   ).toBe(true);
 });
+
+test("invalid progress is actionable, atomic and never echoes arbitrary arguments", async () => {
+  const m = await ContextManager.initialize({
+    root,
+    task,
+    config: contextConfig({}),
+  });
+  m.startRun();
+  m.build();
+  const item = { id: "a", text: "sensitive text", status: "pending" };
+  const save = (items: unknown[], phase = "verifying") =>
+    executeCall(m.toolContext, call("u", "update_progress", { phase, items }));
+  expect((await save([item])).isError).toBe(false);
+  for (const [items, code] of [
+    [[item, item], "duplicate_item"],
+    [
+      [
+        { ...item, status: "completed" },
+        { ...item, id: "b", evidence: ["secret-id"] },
+      ],
+      "unknown_source",
+    ],
+    [[{ ...item, status: "wrong" }], "invalid_progress"],
+  ] as const) {
+    const result = await save([...items], "synthesizing");
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content)).toMatchObject({ saved: false, code });
+    expect(result.content).not.toContain("sensitive text");
+    expect(result.content).not.toContain("secret-id");
+  }
+  const saved = (await lookup(m, "read_notes")).progress;
+  expect(saved.phase).toBe("verifying");
+  expect(saved.items).toHaveLength(1);
+  expect(saved.items[0].status).toBe("pending");
+});
+
+test("pending progress allows further work until a ready synthesis prohibits tools", async () => {
+  const m = await ContextManager.initialize({
+    root,
+    task,
+    config: contextConfig({ ORBIT_CONTEXT_DIAGNOSTICS: "1" }),
+  });
+  m.startRun();
+  m.build();
+  const path = "verify-progress.ts";
+  await Bun.write(join(root, path), "const value = 1;");
+  await exchange(m, [call("read", "read_file", { path })]);
+  const item = { id: "a", text: "Verify value", evidence: ["read"] };
+  const change = (id: string, status: string) =>
+    call(id, "update_progress", {
+      phase: "synthesizing",
+      items: [{ ...item, status }],
+    });
+  const pending = await exchange(m, [change("plan", "pending")]);
+  expect(pending.tool_choice).toBeUndefined();
+  const finished = await exchange(m, [change("done", "completed")]);
+  expect(finished.tool_choice).toEqual({ type: "none" });
+  expect(m.state.traces.at(-1)?.phase).toBe("synthesis");
+  expect(JSON.stringify(finished.messages.at(-1))).toContain(
+    "Cover each requested deliverable",
+  );
+  expect(
+    m.state.traces
+      .at(-1)
+      ?.components.some(
+        (c) => c.tool?.operation === "update_progress" && !c.tool.failed,
+      ),
+  ).toBe(true);
+});
