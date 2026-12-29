@@ -816,3 +816,33 @@ fn rejected_request_shows_input_allowance_separately_from_last_usage() {
     assert!(stats.contains("30582 / 26880"));
     assert!(stats.contains("8960"));
 }
+
+#[test]
+fn stats_separate_reads_writes_and_peak_from_last_context() {
+    let mut a = app();
+    a.usage = serde_json::from_str(r#"{
+        "input":10000, "cached":4200, "cacheWrite":1200,
+        "used":16384, "peak":49152, "capacity":65536, "resets":1,
+        "lastReset":{"pairs":3,"retainedTokens":3123,"removedTokens":23789,"reason":"repeated_reads"}
+    }"#).unwrap();
+    a.view = View::Stats;
+    for width in [80, 120] {
+        let text = render(&mut a, width, 55).1;
+        for expected in [
+            "4200",
+            "1200",
+            "4600",
+            "25%",
+            "75%",
+            "Context resets",
+            "repeated reads",
+            "3123",
+            "23789",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected} at width {width}"
+            );
+        }
+    }
+}

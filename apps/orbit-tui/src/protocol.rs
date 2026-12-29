@@ -36,10 +36,26 @@ pub enum Decision {
 
 #[derive(Debug, Default, Deserialize, Clone)]
 #[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct Recovery {
+    pub pairs: u64,
+    pub retained_tokens: u64,
+    pub removed_tokens: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Default, Deserialize, Clone)]
+#[serde(default)]
 pub struct Usage {
     pub input: Option<u64>,
     pub output: Option<u64>,
     pub cached: Option<u64>,
+    #[serde(rename = "cacheWrite")]
+    pub cache_write: Option<u64>,
+    pub peak: Option<u64>,
+    pub resets: Option<u64>,
+    #[serde(rename = "lastReset")]
+    pub last_reset: Option<Recovery>,
     pub used: Option<u64>,
     pub rejected: Option<(u64, u64)>,
     pub capacity: Option<u64>,

@@ -172,15 +172,22 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
         let n = v.min(100) as usize / 5;
         format!("{}{} {v}%", "█".repeat(n), "░".repeat(20 - n))
     });
-    let mut groups = [
+    let mut groups = vec![
         vec![
             ("TOKEN USAGE", String::new()),
             ("Input tokens", num(u.input)),
             ("Output tokens", num(u.output)),
-            ("Cached input", num(u.cached)),
+            ("Cache reads", num(u.cached)),
+            ("Cache writes", num(u.cache_write)),
             (
                 "Uncached input",
-                num(u.input.zip(u.cached).map(|(a, b)| a.saturating_sub(b))),
+                num(u
+                    .input
+                    .zip(u.cached)
+                    .zip(u.cache_write)
+                    .map(|((input, read), write)| {
+                        input.saturating_sub(read).saturating_sub(write)
+                    })),
             ),
         ],
         vec![
@@ -197,7 +204,13 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
             ("CONTEXT", String::new()),
             ("Context budget", num(u.capacity)),
             ("Last context used", num(u.used)),
-            ("Utilization", bar),
+            ("Last utilization", bar),
+            ("Peak context used", num(u.peak)),
+            (
+                "Peak utilization",
+                pct(u.peak, u.capacity).map_or("—".into(), |v| format!("{v}%")),
+            ),
+            ("Context resets", num(u.resets)),
         ],
         vec![
             ("COST", String::new()),
@@ -216,12 +229,52 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
             ),
         ],
     ];
+    // Keep the session summary on one screen in an 80x24 terminal.
+    if (60..92).contains(&w) {
+        groups[0].splice(
+            3..5,
+            [(
+                "Cache reads / writes",
+                format!("{} / {}", num(u.cached), num(u.cache_write)),
+            )],
+        );
+        groups[1].splice(
+            1..3,
+            [(
+                "LLM requests / tool executions",
+                format!("{} / {}", u.requests, u.tools),
+            )],
+        );
+        groups[2].splice(
+            4..6,
+            [(
+                "Peak context used",
+                format!("{} ({}%)", num(u.peak), num(pct(u.peak, u.capacity))),
+            )],
+        );
+        groups[2].splice(
+            1..3,
+            [(
+                "Last context used / budget",
+                format!("{} / {}", num(u.used), num(u.capacity)),
+            )],
+        );
+    }
+    if let Some(reset) = &u.last_reset {
+        groups.push(vec![
+            ("LAST RECOVERY", String::new()),
+            ("Trigger", reset.reason.replace('_', " ")),
+            ("Exchanges retained", reset.pairs.to_string()),
+            ("History kept (est.)", reset.retained_tokens.to_string()),
+            ("History removed (est.)", reset.removed_tokens.to_string()),
+        ]);
+    }
     if let Some((size, allowance)) = u.rejected {
         groups[2].push(("Rejected input", format!("{size} / {allowance}")));
     }
     let cols = if w >= 92 { 2 } else { 1 };
     for chunk in groups.chunks(cols) {
-        for i in 0..chunk[0].len() {
+        for i in 0..chunk.iter().map(Vec::len).max().unwrap_or(0) {
             let mut l = Row::default();
             for g in chunk {
                 if let Some((label, value)) = g.get(i) {
@@ -232,6 +285,8 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
                     );
                     l.spans.extend(col.spans);
                     l.push_span("  ")
+                } else {
+                    l.push_span(" ".repeat(w / cols));
                 }
             }
             rows.push(l)

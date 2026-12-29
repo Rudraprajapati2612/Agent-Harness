@@ -69,10 +69,15 @@ Set `ORBIT_TOOLS=1` before launch to enable Agent mode with approval-gated write
 | --- | --- |
 | `AGENT_BUDGET` | Configured context budget in tokens, default 32,000. The harness reserves space for output and safety margin. |
 | `AGENT_CACHE=0` | Disable ephemeral prompt caching (enabled by default). |
+| `ORBIT_CONTEXT_DIAGNOSTICS=1` | With session history enabled, save detailed per-request component counts in the workspace's `diagnostics/` directory. |
 | `AGENT_WEB` | Public reads default to on in Orbit. Use `0` or `false` to disable both web tools. |
 | `FIRECRAWL_API_KEY` | Enables `web_search`. Direct `web_fetch` and GitHub reads require no Firecrawl account. |
 | `GITHUB_TOKEN` | Optional GitHub API credential. Use a token restricted to reading public data. |
 | `ORBIT_USD_PER_MTOK` | Four comma-separated provider prices in USD per million tokens, ordered as ordinary input, output, cache read, cache creation. Leave unset when unknown. |
+
+Use `/stats` to compare the last completed request with the session peak. Both include output. Uncached input excludes both cache reads and writes. Context resets count recovered requests that received a provider response. The last recovery shows why it happened and how many complete exchanges survived. History token estimates cover only the assistant and result pairs, excluding checkpoint text and navigation hints.
+
+Saved session JSON includes a `requestUsage` array with one record per completed request. Add `uncachedInput`, `cacheRead`, `cacheWrite` and `output` to reconstruct occupancy for each request. A `recovery` entry marks the first request after a reset. Older sessions lack these measurements. Start a fresh session for each benchmark. The additional diagnostics files contain request metadata and component counts without message bodies.
 
 The footer shows cumulative input including cache reads and writes, cumulative output, estimated cost and last request occupancy relative to the configured budget. Occupancy uses the latest input plus output. It is distinct from cumulative usage and may differ from provider capacity. A dash means unavailable. There is no provider price catalogue, dollar limit or standardized test reporter. Exit status alone never implies a passing test count. Cost covers reported model tokens only.
 
