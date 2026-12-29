@@ -67,7 +67,13 @@ into captured output. This never repeats the original action.
 `ORBIT_CONTEXT_WATERMARK_PERCENT` defaults to 90 percent of available input
 (24,192 tokens). When even the minimum batch would cross that target, the
 next request starts with one user message containing the task, requirements,
-unverified findings, ranges, open items and bounded excerpts. Two consecutive
+unverified findings, ranges, open items and bounded excerpts. It then replays
+up to four recent complete assistant and result pairs (6,000 estimated tokens
+combined), reserving at least 1,024 tokens of remaining room for checkpoint
+details before admitting a pair. Replay stops at invalid evidence, duplicate
+pointers, a previous checkpoint or the first pair that cannot fit. Large
+results can be deferred with a continuation. If the latest pair cannot fit,
+the checkpoint stands alone. Two consecutive
 batches of previously read pages prompt an answer and can also cause a reset.
 `ORBIT_MAX_CONTEXT_RESETS` defaults to 3 per task. After the cap, the hard
 input guard still applies. The twentieth request asks for a final answer.
@@ -78,8 +84,17 @@ allowance. Even with optional tracing off, content-free rejection details go
 to `~/.local/state/orbit/<workspace hash>/diagnostics/` or the standalone
 session's `context-failure.json`. Standalone raw debug logs remain separate.
 
-`AGENT_CACHE=1` adds up to four ephemeral breakpoints per history.
-Verify gateway support and cache usage in session logs. Caching is off by default.
+Orbit and budgeted agent runs enable ephemeral prompt caching by default.
+Set `AGENT_CACHE=0` to disable it. The benchmark CLI leaves caching off.
+Breakpoints cover the system prompt (including preceding tool definitions),
+the original task, and the first two appended result batches before navigation
+hints. A reset preserves the system and task breakpoints. Cache reads still
+count against the input window. Inspect `cacheRead` and `cacheWrite` in
+diagnostic traces or the session token totals to measure actual reuse.
+
+Run `bun bench/cache-probe.ts` for two paid gateway requests with synthetic
+data and a changed suffix. It exits unsuccessfully if the second request
+reports no cache read. This checks reuse, not the gateway billing rate.
 
 ## Verification and comparison
 

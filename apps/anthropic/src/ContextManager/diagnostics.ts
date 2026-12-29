@@ -54,6 +54,8 @@ export interface Trace {
   utilization: number;
   components: Item[];
   actualInput?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
   actualOutput?: number;
   estimationError?: number;
   stop?: string | null;
@@ -302,10 +304,10 @@ export function completeTrace(state: AgentState, response: ResponseRecord) {
   trace.selected = state.budgets.at(-1)?.estimatedInput ?? trace.selected;
   trace.utilization = trace.selected / trace.available;
   if (u?.input_tokens !== undefined) {
+    trace.cacheRead = u.cache_read_input_tokens ?? undefined;
+    trace.cacheWrite = u.cache_creation_input_tokens ?? undefined;
     trace.actualInput =
-      u.input_tokens +
-      (u.cache_creation_input_tokens ?? 0) +
-      (u.cache_read_input_tokens ?? 0);
+      u.input_tokens + (trace.cacheWrite ?? 0) + (trace.cacheRead ?? 0);
     trace.estimationError = trace.selected - trace.actualInput;
   }
   trace.actualOutput = u?.output_tokens;

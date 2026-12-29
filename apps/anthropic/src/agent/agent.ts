@@ -68,7 +68,7 @@ export async function runAgent({
   memory = true,
   config = contextConfig(),
   budget = config.window,
-  cache = false,
+  cache = budget !== false && process.env.AGENT_CACHE !== "0",
   logDir,
   interactive,
 }: AgentOptions) {
@@ -230,7 +230,7 @@ if (import.meta.main) {
       web: !benchmark && process.env.AGENT_WEB === "1",
       memory: !benchmark,
       budget: benchmark ? false : contextConfig().window,
-      cache: !benchmark && process.env.AGENT_CACHE === "1",
+      cache: !benchmark && process.env.AGENT_CACHE !== "0",
       logDir: benchmark ? "logs" : undefined,
     });
     if (output) console.log(redact(output));

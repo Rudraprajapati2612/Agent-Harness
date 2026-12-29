@@ -223,13 +223,16 @@ export function assemble(
     typeof last.content === "string"
       ? [{ type: "text", text: last.content }]
       : last.content;
-  const breakpoint = blocks.at(-1);
-  if (
-    cache &&
-    (breakpoint?.type === "text" || breakpoint?.type === "tool_result")
-  )
-    breakpoint.cache_control = { type: "ephemeral" };
   last.content = blocks;
+  // Pin the original task before optional navigation text. History owns
+  // any additional breakpoints once an exchange has been committed.
+  if (cache && !suffixOnly) {
+    const task = messages[0]!;
+    if (typeof task.content === "string")
+      task.content = [{ type: "text", text: task.content }];
+    const end = task.content.at(-1);
+    if (end?.type === "text") end.cache_control = { type: "ephemeral" };
+  }
   const navigate =
     !config.dynamic ||
     o.source ||

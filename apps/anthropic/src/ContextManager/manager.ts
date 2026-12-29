@@ -209,8 +209,16 @@ export class ContextManager {
       this.cache,
       this.history?.started,
     );
-    const request = {
-      system: this.system,
+    const request: RequestContext = {
+      system: this.cache
+        ? [
+            {
+              type: "text",
+              text: this.system,
+              cache_control: { type: "ephemeral" },
+            },
+          ]
+        : this.system,
       tools: structuredClone(this.registry.getDefinitions()),
       messages,
     };

@@ -157,6 +157,7 @@ export function shareBatch(
     canReset,
     loop,
     duplicates,
+    fitsRecovery,
   }: {
     config: ContextConfig;
     outputs: Map<string, string>;
@@ -164,10 +165,13 @@ export function shareBatch(
     canReset: boolean;
     loop: boolean;
     duplicates: (string | undefined)[];
+    fitsRecovery: (bodies: string[]) => boolean;
   },
 ) {
-  const plans = results.map((r, i) => {
-    const plan = delivery(r, calls[i]!, config, outputs);
+  const originals = results.map((r, i) =>
+    delivery(r, calls[i]!, config, outputs),
+  );
+  const plans = originals.map((plan, i) => {
     const unchanged = duplicates[i];
     if (!unchanged) return plan;
     const body = JSON.stringify({ unchanged });
@@ -179,9 +183,14 @@ export function shareBatch(
     };
   });
   const minimum = plans.reduce((n, p) => n + p.minimum, 0);
-  // A reset sends no result blocks. A cursor must not advance over any
-  // text that the model will never see, even when a partial header is smaller.
+  // After a reset duplicate pointers may lose their targets. Deliver the
+  // original batch if it fits, otherwise defer without advancing any cursor.
   const reset = canReset && (minimum > room || loop);
+  if (reset) {
+    const bodies = originals.map((p) => p.fit(p.cost, false).body);
+    if (fitsRecovery(bodies))
+      return { bodies, reset, continuations: new Map<string, Cursor>() };
+  }
   let free = Math.max(0, room - minimum);
   const order = plans
     .map((p, i) => ({ ...p, i }))

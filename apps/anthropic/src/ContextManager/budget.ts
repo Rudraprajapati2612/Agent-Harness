@@ -6,7 +6,7 @@ import type { AgentState } from "../agent/state";
 export { OUTPUT_TOKENS, DEFAULT_BUDGET } from "./config";
 
 export type RequestContext = {
-  system: string;
+  system: string | Anthropic.TextBlockParam[];
   tools: Anthropic.Tool[];
   messages: Anthropic.MessageParam[];
 };

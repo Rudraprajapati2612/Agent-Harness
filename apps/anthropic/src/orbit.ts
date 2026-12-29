@@ -220,11 +220,20 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           name: routing.url ? "web_fetch" : "web_search",
           disable_parallel_tool_use: true,
         };
-      if (writable && !external && typeof request.system === "string")
-        request.system = request.system.replace(
-          "You can read the project but cannot change or run it.",
-          "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
-        );
+      if (writable && !external && request.system) {
+        const writablePrompt = (text: string) =>
+          text.replace(
+            "You can read the project but cannot change or run it.",
+            "You may request write_file and run_command. Each requires approval. Respect denials and never request credentials.",
+          );
+        request.system =
+          typeof request.system === "string"
+            ? writablePrompt(request.system)
+            : request.system.map((block) => ({
+                ...block,
+                text: writablePrompt(block.text),
+              }));
+      }
       return request;
     }
     const config = contextConfig();
@@ -233,7 +242,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       task: text,
       external,
       memory: !external,
-      cache: process.env.AGENT_CACHE === "1",
+      cache: process.env.AGENT_CACHE !== "0",
       budget: capacity,
       config,
       measure: (request) =>

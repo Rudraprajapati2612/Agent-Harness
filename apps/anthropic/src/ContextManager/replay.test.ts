@@ -277,9 +277,15 @@ test("successive signed batches append exactly or start one clean checkpoint", a
     send: async (req) => {
       validatePairs({ messages: req.messages, tools: [], system: "" });
       expect(estimateTokens(req)).toBeLessThanOrEqual(20160);
-      if (previous.length && req.messages.length === 1) {
+      expect(
+        JSON.stringify(req).match(/"cache_control":/g)?.length,
+      ).toBeLessThanOrEqual(4);
+      if (
+        previous.length &&
+        JSON.stringify(req.messages[0]) !== JSON.stringify(previous[0])
+      ) {
         resets++;
-        const text = JSON.stringify(req.messages);
+        const text = JSON.stringify(req.messages[0]);
         for (const term of [
           task,
           "Checkpoint",
@@ -293,6 +299,12 @@ test("successive signed batches append exactly or start one clean checkpoint", a
           expect(text).toContain(term);
         for (const term of ["private-thinking", "tool_use", "tool_result"])
           expect(text).not.toContain(term);
+        expect(req.messages.length).toBeLessThanOrEqual(9);
+        expect(
+          estimateTokens(req) -
+            estimateTokens({ ...req, messages: req.messages.slice(0, 1) }),
+        ).toBeLessThanOrEqual(6000);
+        expect(JSON.stringify(req.messages[1])).toContain("private-thinking");
       } else expect(req.messages.slice(0, previous.length)).toEqual(previous);
       previous = structuredClone(req.messages);
       if (sends === 6) return done;
@@ -322,7 +334,7 @@ test("successive signed batches append exactly or start one clean checkpoint", a
     reset!.components.some(
       (c) => c.type === "assistant" || c.type === "result",
     ),
-  ).toBe(false);
+  ).toBe(true);
   expect(JSON.stringify(r.state.traces)).not.toContain("private-thinking");
 });
 
@@ -416,7 +428,9 @@ test("a mixed batch preserves the small result and can resume a cut action witho
         return { stop_reason: "tool_use", content: [resume] };
       }
       if (step === 3) {
-        expect(req.messages).toHaveLength(1);
+        expect(req.messages).toHaveLength(3);
+        expect(req.messages[1]?.content).toEqual([resume]);
+        expect(JSON.stringify(req.messages[2])).toContain("Result deferred");
         expect(JSON.stringify(req.messages)).toContain("Checkpoint");
         const checkpoint = req.messages[0]!.content;
         if (!Array.isArray(checkpoint) || checkpoint[1]?.type !== "text")
@@ -441,3 +455,92 @@ test("a mixed batch preserves the small result and can resume a cut action witho
   expect(actions).toBe(1);
   expect(registry.list()).not.toContain("read_tool_output");
 });
+
+for (const oversized of [false, true]) {
+  test(
+    oversized
+      ? "oversized assistant falls back to checkpoint only"
+      : "cache stays pinned and reset retains four complete pairs",
+    async () => {
+      const manager = await ContextManager.initialize({
+        root,
+        task,
+        cache: true,
+        config: contextConfig({ ORBIT_CONTEXT_DIAGNOSTICS: "1" }),
+        // Trigger pressure only on the sixth pair, before recovery.
+        measure: (req) =>
+          req.messages.length >= 13 ? 30000 : estimateTokens(req),
+      });
+      manager.startRun();
+      const initial = manager.build();
+      const system = JSON.stringify(initial.system);
+      expect(system).toContain('"cache_control":{"type":"ephemeral"}');
+      const first = initial.messages[0]!.content;
+      if (!Array.isArray(first)) throw Error("missing task");
+      expect(first[0]).toMatchObject({
+        text: task,
+        cache_control: { type: "ephemeral" },
+      });
+      let previous = initial;
+      for (let i = 0; i < 6; i++) {
+        const id = "read" + i;
+        manager.recordAssistant({
+          content: [
+            {
+              type: "text",
+              text: oversized && i === 5 ? "x".repeat(19000) : "decision " + i,
+              citations: null,
+            },
+            call(id, "small"),
+          ],
+          stop_reason: "tool_use",
+          usage: {
+            input_tokens: 10,
+            cache_read_input_tokens: 100,
+            cache_creation_input_tokens: 2,
+          },
+        });
+        manager.recordToolResults([
+          {
+            id,
+            name: "read_file",
+            isError: false,
+            content: "result " + i,
+            durationMs: 1,
+            metadata: { retrievable: true, truncated: false },
+          },
+        ]);
+        const next = manager.build();
+        expect(manager.build()).toEqual(next);
+        expect(JSON.stringify(next.system)).toBe(system);
+        expect(next.tools).toEqual(initial.tools);
+        expect(
+          (next.messages[0]!.content as Anthropic.ContentBlockParam[])[0],
+        ).toEqual(first[0]);
+        if (i < 5) {
+          expect(next.messages.slice(0, previous.messages.length)).toEqual(
+            previous.messages,
+          );
+          expect(JSON.stringify(next).match(/"cache_control":/g)?.length).toBe(
+            Math.min(4, i + 3),
+          );
+        }
+        previous = next;
+      }
+      expect(manager.state.resets).toBe(1);
+      expect(manager.state.traces[0]).toMatchObject({
+        actualInput: 112,
+        cacheRead: 100,
+        cacheWrite: 2,
+      });
+      expect(previous.messages.slice(1)).toEqual(
+        oversized ? [] : manager.state.messages.slice(-8),
+      );
+      expect(JSON.stringify(previous.messages[0])).toContain("Checkpoint.");
+      expect(JSON.stringify(manager.state.messages)).not.toContain(
+        "cache_control",
+      );
+      validatePairs(previous);
+    },
+  );
+}
