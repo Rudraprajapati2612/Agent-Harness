@@ -157,7 +157,7 @@ export function shareBatch(
     canReset,
     loop,
     duplicates,
-    fitsRecovery,
+    recoveryRoom,
   }: {
     config: ContextConfig;
     outputs: Map<string, string>;
@@ -165,13 +165,13 @@ export function shareBatch(
     canReset: boolean;
     loop: boolean;
     duplicates: (string | undefined)[];
-    fitsRecovery: (bodies: string[]) => boolean;
+    recoveryRoom: () => number;
   },
 ) {
   const originals = results.map((r, i) =>
     delivery(r, calls[i]!, config, outputs),
   );
-  const plans = originals.map((plan, i) => {
+  let plans = originals.map((plan, i) => {
     const unchanged = duplicates[i];
     if (!unchanged) return plan;
     const body = JSON.stringify({ unchanged });
@@ -182,15 +182,17 @@ export function shareBatch(
         defer ? plan.fit(limit, true) : { body },
     };
   });
-  const minimum = plans.reduce((n, p) => n + p.minimum, 0);
-  // After a reset duplicate pointers may lose their targets. Deliver the
-  // original batch if it fits, otherwise defer without advancing any cursor.
+  let minimum = plans.reduce((n, p) => n + p.minimum, 0);
+  // Duplicate pointers may lose their targets on reset. Fit original
+  // results again against the new history budget, including continuations.
   const reset = canReset && (minimum > room || loop);
   if (reset) {
-    const bodies = originals.map((p) => p.fit(p.cost, false).body);
-    if (fitsRecovery(bodies))
-      return { bodies, reset, continuations: new Map<string, Cursor>() };
+    plans = originals;
+    minimum = plans.reduce((sum, plan) => sum + plan.minimum, 0);
+    room = recoveryRoom();
   }
+  // Never advance past bytes the model won't see on a checkpoint-only reset.
+  const defer = reset && room < minimum;
   let free = Math.max(0, room - minimum);
   const order = plans
     .map((p, i) => ({ ...p, i }))
@@ -200,7 +202,7 @@ export function shareBatch(
   for (const [j, p] of order.entries()) {
     const slice = p.fit(
       p.minimum + Math.floor(free / (order.length - j)),
-      reset,
+      defer,
     );
     bodies[p.i] = slice.body;
     free -= bytes(slice.body) - p.minimum;

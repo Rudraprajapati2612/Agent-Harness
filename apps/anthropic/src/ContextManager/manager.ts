@@ -1,3 +1,5 @@
+import { progressTool } from "../memory/progress";
+import { recoveryTools } from "./recovery";
 import { History } from "./history";
 import { outputTool } from "./batch";
 import { traceRequest, completeTrace } from "./diagnostics";
@@ -125,10 +127,10 @@ export class ContextManager {
   // reserve the initial schemas, including the read-only output cursor.
   startRun() {
     if (this.budget === false || this.history) return;
-    const { output, margin } = this.state.config;
+    const { reserve, margin } = this.state.config;
     this.history = new History(
       this.state,
-      this.budget - output - margin,
+      this.budget - reserve - margin,
       this.measure,
     );
     // A caller can share its registry across submissions. Captured outputs
@@ -136,10 +138,14 @@ export class ContextManager {
     this.runRegistry = new ToolRegistry();
     for (const name of this.tools.list())
       this.runRegistry.register(this.tools.get(name));
-    const cursor = outputTool(this.history.outputs);
-    this.runRegistry.register(cursor);
+    const additions = [
+      outputTool(this.history.outputs),
+      ...recoveryTools(this.state, this.history.open),
+    ];
+    if (this.state.memoryEnabled) additions.push(progressTool);
+    for (const tool of additions) this.runRegistry.register(tool);
     if (this.preview) {
-      this.preview.tools.push(cursor.definition);
+      this.preview.tools.push(...additions.map((tool) => tool.definition));
       this.history.remember(this.preview);
       this.preview = undefined;
     }
@@ -160,7 +166,7 @@ export class ContextManager {
     return {
       pageBudget: Math.max(
         1,
-        (this.budget === false ? c.input : this.budget - c.output - c.margin) -
+        (this.budget === false ? c.input : this.budget - c.reserve - c.margin) -
           overhead -
           128,
       ),

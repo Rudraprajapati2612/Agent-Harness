@@ -15,13 +15,6 @@ export function contextConfig(env: Env = process.env) {
   }
   const watermark = number("ORBIT_CONTEXT_WATERMARK_PERCENT", 90);
   if (watermark > 100) throw RangeError("Invalid context watermark");
-  const expanded = flag("EXPANDED_CONTEXT");
-  const window = number("AGENT_BUDGET", expanded ? 65536 : DEFAULT_BUDGET);
-  const output = number(
-    "ORBIT_OUTPUT_TOKENS",
-    flag("EXPANDED_OUTPUT") ? 8192 : OUTPUT_TOKENS,
-  );
-  const margin = number("ORBIT_SAFETY_MARGIN", expanded ? 2048 : 1024);
   const verified =
     env.ORBIT_VERIFIED_ROUTE === GATEWAY + "/v1/messages#" + MODEL;
   const maxWindow = verified
@@ -30,13 +23,44 @@ export function contextConfig(env: Env = process.env) {
   const maxOutput = verified
     ? number("ORBIT_VERIFIED_OUTPUT", OUTPUT_TOKENS)
     : OUTPUT_TOKENS;
+  const mode = env.ORBIT_BUDGET_MODE ?? "fixed";
+  if (mode !== "fixed" && mode !== "adaptive")
+    throw RangeError("Invalid ORBIT_BUDGET_MODE");
+  const adaptive = mode === "adaptive";
+  if (
+    adaptive &&
+    (!verified || !env.ORBIT_VERIFIED_WINDOW || !env.ORBIT_VERIFIED_OUTPUT)
+  )
+    throw RangeError(
+      "Adaptive budgeting requires confirmed window and output limits for " +
+        GATEWAY +
+        "/v1/messages#" +
+        MODEL,
+    );
+  const expanded = flag("EXPANDED_CONTEXT");
+  // Preserve explicit operator caps, even when sizing from the route.
+  const window = number(
+    "AGENT_BUDGET",
+    adaptive ? maxWindow : expanded ? 65536 : DEFAULT_BUDGET,
+  );
+  const output = number(
+    "ORBIT_OUTPUT_TOKENS",
+    adaptive ? maxOutput : flag("EXPANDED_OUTPUT") ? 8192 : OUTPUT_TOKENS,
+  );
+  const margin = number(
+    "ORBIT_SAFETY_MARGIN",
+    adaptive ? Math.ceil(window / 32) : expanded ? 2048 : 1024,
+  );
+  const reserve = adaptive ? Math.min(output, Math.ceil(window / 8)) : output;
   if (window > maxWindow || output > maxOutput)
     throw new RangeError(
       "Requested budget exceeds confirmed gateway limits for " + MODEL,
     );
-  if (window <= output + margin)
+  if (window <= reserve + margin)
     throw new RangeError("No input budget after output and safety reserves");
   return {
+    mode,
+    reserve,
     expandedContext: expanded,
     expandedOutput: flag("EXPANDED_OUTPUT"),
     watermark,
@@ -46,7 +70,7 @@ export function contextConfig(env: Env = process.env) {
     margin,
     maxWindow,
     maxOutput,
-    input: window - output - margin,
+    input: window - reserve - margin,
     dynamic: flag("DYNAMIC_CONTEXT"),
     relevance: flag("RELEVANCE"),
     filter: flag("FILTER_TOOLS"),
@@ -59,3 +83,16 @@ export function contextConfig(env: Env = process.env) {
   };
 }
 export type ContextConfig = ReturnType<typeof contextConfig>;
+
+// Measure with the ceiling first. Reducing max_tokens can only shorten
+// the serialized request. inputLimit already excludes margin and reserve.
+export function requestOutput(
+  config: ContextConfig,
+  estimatedInput: number,
+  inputLimit = config.input,
+) {
+  return Math.min(
+    config.output,
+    config.reserve + Math.max(0, inputLimit - estimatedInput),
+  );
+}

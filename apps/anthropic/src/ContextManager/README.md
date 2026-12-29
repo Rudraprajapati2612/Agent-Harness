@@ -53,9 +53,26 @@ execution. Each task has a separate `AgentState` and `SessionMemory`.
 
 ## Budget and caching
 
-`AGENT_BUDGET` defaults to 32,000 estimated tokens, including 4,096 reserved
+In fixed mode (the default), `AGENT_BUDGET` defaults to 32,000 estimated tokens, including 4,096 reserved
 for output and 1,024 for safety. The local estimate uses serialized UTF-8 bytes
 divided by three. Actual usage comes from the model response.
+
+Set `ORBIT_BUDGET_MODE=adaptive` to use the gateway's confirmed limits
+instead of the fixed presets. Set `ORBIT_VERIFIED_ROUTE` to
+`https://api.aicredits.in/v1/messages#anthropic/claude-haiku-5.5` and
+supply both `ORBIT_VERIFIED_WINDOW` (combined context) and
+`ORBIT_VERIFIED_OUTPUT` (maximum generation) as positive integers.
+These are operator-supplied limits. Orbit does not query the gateway.
+Remove `AGENT_BUDGET` and `ORBIT_OUTPUT_TOKENS` to use the full
+confirmed limits, or leave them set as lower caps. The two expansion
+flags are ignored in adaptive mode.
+
+The adaptive safety margin defaults to 1/32 of context and can be set
+with `ORBIT_SAFETY_MARGIN`. Fitting protects 1/8 of context for output,
+up to the output cap. Each request can use additional free space for
+generation up to that cap. Orbit rechecks the streaming envelope after
+redaction. Saved request usage records the requested `outputLimit` and
+actual `output`. This does not retry an incomplete response.
 
 Before recording a batch, Orbit measures the sent prefix, assistant response,
 empty result wrappers and any final-answer instruction. Each call gets a
@@ -68,12 +85,28 @@ into captured output. This never repeats the original action.
 (24,192 tokens). When even the minimum batch would cross that target, the
 next request starts with one user message containing the task, requirements,
 unverified findings, ranges, open items and bounded excerpts. It then replays
-up to four recent complete assistant and result pairs (6,000 estimated tokens
-combined), reserving at least 1,024 tokens of remaining room for checkpoint
-details before admitting a pair. Replay stops at invalid evidence, duplicate
-pointers, a previous checkpoint or the first pair that cannot fit. Large
-results can be deferred with a continuation. If the latest pair cannot fit,
-the checkpoint stands alone. Two consecutive
+a contiguous suffix of complete exchanges within 22% of available input.
+This allows about 12,165 tokens for a 55,296-token input budget. The manager
+reserves 10% of input for checkpoint details, capped at 4,000 tokens, before
+admitting exchanges. It fits the newest results to the remaining space
+without splitting signed assistant blocks. If even the minimum exchange
+cannot fit, the checkpoint stands alone and cursors start at the first
+undelivered unit. Replay stops at invalid evidence or duplicate pointers.
+
+During a budgeted task, `read_pending_work` lists outstanding continuations
+and can page through the source catalog with `section="evidence"`. The
+checkpoint always names the registry, even when individual rows overflow.
+Use `read_evidence` with an original tool call ID to restore a capture.
+File versions are checked against filesystem metadata. Other results are
+historical snapshots. Offsets within a capture count UTF-16 units.
+
+With memory enabled, `update_progress` records the task phase, next action
+and items keyed by stable IDs. Reuse an ID to resolve or revise an item.
+The initial request retains the objective. `read_notes` includes progress
+and marks invalidated references stale. Progress is model-reported and
+source links do not prove a conclusion. Near the watermark, on repeated
+reads or when progress indicates readiness, Orbit asks the model to check
+coverage and synthesize if supported. Two consecutive
 batches of previously read pages prompt an answer and can also cause a reset.
 `ORBIT_MAX_CONTEXT_RESETS` defaults to 3 per task. After the cap, the hard
 input guard still applies. The twentieth request asks for a final answer.

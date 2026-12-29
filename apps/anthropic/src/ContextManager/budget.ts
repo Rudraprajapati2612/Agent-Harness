@@ -52,11 +52,11 @@ export function fitContext(
 ): BudgetReport {
   if (
     !Number.isSafeInteger(budget) ||
-    budget <= state.config.output + state.config.margin
+    budget <= state.config.reserve + state.config.margin
   )
     throw new RangeError("Invalid context budget");
   const report = {
-    availableInput: budget - state.config.output - state.config.margin,
+    availableInput: budget - state.config.reserve - state.config.margin,
     estimatedInput: 0,
     pruned: 0,
     compacted: 0,

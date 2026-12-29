@@ -53,6 +53,7 @@ export interface Trace {
   excluded: number;
   utilization: number;
   components: Item[];
+  recovery?: AgentState["lastReset"];
   actualInput?: number;
   cacheRead?: number;
   cacheWrite?: number;
@@ -284,8 +285,10 @@ export function traceRequest(
   state.traces[iteration - 1] = {
     requestId: crypto.randomUUID(),
     iteration,
+    recovery:
+      state.lastReset?.request === iteration ? state.lastReset : undefined,
     userTurn: state.userTurn,
-    window: report.availableInput + state.config.output + state.config.margin,
+    window: report.availableInput + state.config.reserve + state.config.margin,
     available: report.availableInput,
     candidate,
     mandatory,
@@ -374,7 +377,9 @@ export function budgetFailure(
     config: {
       ...state.config,
       window:
-        error.report.availableInput + state.config.output + state.config.margin,
+        error.report.availableInput +
+        state.config.reserve +
+        state.config.margin,
       input: error.report.availableInput,
     },
     resets: state.resets,

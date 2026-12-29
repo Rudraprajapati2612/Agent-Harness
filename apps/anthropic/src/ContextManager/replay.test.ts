@@ -151,9 +151,26 @@ test("Q1 defaults send request five after 30,582 tokens of unfitted input", asyn
                 )!;
                 b.content = standardResult(r);
               }
-        const tools = req.tools!.filter(
-          (t) => "name" in t && t.name !== "read_tool_output",
-        );
+        const tools = req
+          .tools!.filter(
+            (t) =>
+              "name" in t &&
+              ![
+                "read_tool_output",
+                "read_evidence",
+                "read_pending_work",
+                "update_progress",
+              ].includes(t.name),
+          )
+          .map((t) =>
+            "name" in t && t.name === "read_notes"
+              ? {
+                  ...t,
+                  description:
+                    "Read recent session notes, tool observations and evidence IDs.",
+                }
+              : t,
+          );
         expect(estimateTokens({ ...req, tools, messages, stream: true })).toBe(
           30582,
         );
@@ -430,7 +447,17 @@ test("a mixed batch preserves the small result and can resume a cut action witho
       if (step === 3) {
         expect(req.messages).toHaveLength(3);
         expect(req.messages[1]?.content).toEqual([resume]);
-        expect(JSON.stringify(req.messages[2])).toContain("Result deferred");
+        const blocks = req.messages[2]!.content;
+        if (!Array.isArray(blocks) || blocks[0]?.type !== "tool_result")
+          throw Error("missing continuation");
+        const partial = JSON.parse(String(blocks[0].content));
+        expect(partial.content.length).toBeGreaterThan(0);
+        first += partial.content;
+        expect(partial.next.input).toEqual({
+          id: "action",
+          offset: first.length,
+        });
+        resume = { ...resume, ...partial.next };
         expect(JSON.stringify(req.messages)).toContain("Checkpoint");
         const checkpoint = req.messages[0]!.content;
         if (!Array.isArray(checkpoint) || checkpoint[1]?.type !== "text")
@@ -460,7 +487,7 @@ for (const oversized of [false, true]) {
   test(
     oversized
       ? "oversized assistant falls back to checkpoint only"
-      : "cache stays pinned and reset retains four complete pairs",
+      : "cache stays pinned and reset retains five complete pairs",
     async () => {
       const manager = await ContextManager.initialize({
         root,
@@ -528,13 +555,20 @@ for (const oversized of [false, true]) {
         previous = next;
       }
       expect(manager.state.resets).toBe(1);
+      expect(manager.state.traces[6]?.recovery).toMatchObject({
+        request: 7,
+        reason: "watermark",
+        pairs: oversized ? 0 : 5,
+      });
+      expect(manager.state.lastReset!.removedTokens).toBeGreaterThan(0);
+      expect(manager.state.lastReset!.retainedTokens > 0).toBe(!oversized);
       expect(manager.state.traces[0]).toMatchObject({
         actualInput: 112,
         cacheRead: 100,
         cacheWrite: 2,
       });
       expect(previous.messages.slice(1)).toEqual(
-        oversized ? [] : manager.state.messages.slice(-8),
+        oversized ? [] : manager.state.messages.slice(-10),
       );
       expect(JSON.stringify(previous.messages[0])).toContain("Checkpoint.");
       expect(JSON.stringify(manager.state.messages)).not.toContain(
@@ -544,3 +578,43 @@ for (const oversized of [false, true]) {
     },
   );
 }
+
+test("cache markers leave repeated navigation hints and tool history unchanged", async () => {
+  const histories = [];
+  for (const cache of [false, true]) {
+    const m = await ContextManager.initialize({
+      root,
+      task,
+      cache,
+      config: contextConfig({}),
+    });
+    m.startRun();
+    m.build();
+    for (let i = 0; i < 3; i++) {
+      const id = "r" + i;
+      m.recordTurn(
+        [call(id, "small")],
+        [
+          {
+            id,
+            name: "read_file",
+            content: "same",
+            durationMs: 1,
+            isError: false,
+            metadata: { retrievable: false, truncated: false },
+          },
+        ],
+      );
+      const { messages } = m.build();
+      expect(
+        JSON.stringify(messages).match(/Repository navigation hints/g),
+      ).toHaveLength(1);
+    }
+    histories.push(
+      JSON.stringify(m.build().messages, (key, v) =>
+        key === "cache_control" ? undefined : v,
+      ),
+    );
+  }
+  expect(histories[0]).toEqual(histories[1]);
+});

@@ -3,7 +3,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextConfig, GATEWAY, MODEL } from "./config";
+import { contextConfig, GATEWAY, MODEL, requestOutput } from "./config";
 import { ContextManager } from "./manager";
 import { BudgetExceeded, estimateTokens } from "./budget";
 import { validatePairs } from "./assembler";
@@ -443,4 +443,75 @@ test("filtered command recovery uses only an existing captured result", async ()
   expect(
     (await tool(m, { command: ":orbit-output absent" }, "run_command")).isError,
   ).toBe(true);
+});
+
+test("adaptive mode uses exact route ceilings and preserves smaller explicit caps", () => {
+  const env = {
+    ...caps,
+    ORBIT_BUDGET_MODE: "adaptive",
+    ORBIT_VERIFIED_WINDOW: "1000000",
+    ORBIT_VERIFIED_OUTPUT: "128000",
+  };
+  const c = contextConfig(env);
+  expect(c.window).toBe(1000000);
+  expect(requestOutput(c, 4000)).toBe(128000);
+  expect(requestOutput(c, c.input)).toBe(c.reserve);
+  expect(c.input + c.margin + c.reserve).toBe(c.window);
+  expect(() =>
+    contextConfig({ ...env, ORBIT_VERIFIED_ROUTE: "other" }),
+  ).toThrow();
+  expect(() =>
+    contextConfig({ ...env, ORBIT_VERIFIED_OUTPUT: undefined }),
+  ).toThrow();
+  expect(() =>
+    contextConfig({ ...env, ORBIT_OUTPUT_TOKENS: "128001" }),
+  ).toThrow();
+  const smaller = contextConfig({
+    ...env,
+    AGENT_BUDGET: "80000",
+    ORBIT_OUTPUT_TOKENS: "18000",
+  });
+  expect(smaller.window).toBe(80000);
+  expect(requestOutput(smaller, 1000)).toBe(18000);
+  expect(requestOutput(smaller, 65000)).toBe(12500);
+});
+
+test("adaptive agent lowers the output ceiling as the measured input grows", async () => {
+  const config = contextConfig({
+    ...caps,
+    ORBIT_BUDGET_MODE: "adaptive",
+    ORBIT_VERIFIED_OUTPUT: "32768",
+    ORBIT_CONTEXT_DIAGNOSTICS: "1",
+  });
+  const limits: number[] = [];
+  const result = await runAgent({
+    root,
+    task: "inspect big.ts",
+    config,
+    logDir: join(dir, "adaptive"),
+    send: async (req) => {
+      limits.push(req.max_tokens);
+      expect(
+        estimateTokens(req) + req.max_tokens + config.margin,
+      ).toBeLessThanOrEqual(config.window);
+      return limits.length === 1
+        ? {
+            stop_reason: "tool_use",
+            content: [
+              {
+                type: "thinking",
+                thinking: "x".repeat(92000),
+                signature: "fixture",
+              },
+              call("read", { path: "big.ts" }),
+            ],
+          }
+        : { stop_reason: "end_turn", content: [] };
+    },
+  });
+  expect(result.reason).toBe("end_turn");
+  expect(limits[0]).toBe(32768);
+  expect(limits[1]!).toBeLessThan(32768);
+  expect(limits[1]!).toBeGreaterThan(config.reserve);
+  expect(result.state.traces[1]?.window).toBe(config.window);
 });
