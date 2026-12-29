@@ -1,3 +1,4 @@
+import { TaskProgress } from "./progress";
 import type { ToolExecution } from "../tools/core/executor";
 
 interface Observation {
@@ -11,11 +12,17 @@ interface Observation {
 }
 
 export class SessionMemory {
+  readonly progress = new TaskProgress();
   readonly observations: Observation[] = [];
   readonly notes: { text: string; evidence: string[] }[] = [];
 
   observe(turn: number, result: ToolExecution) {
-    if (result.name === "read_notes" || result.name === "update_notes") return;
+    if (
+      result.name === "update_progress" ||
+      result.name === "read_notes" ||
+      result.name === "update_notes"
+    )
+      return;
     const { source, sources, offset, nextOffset } = result.metadata;
     this.observations.push({
       turn,

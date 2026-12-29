@@ -76,6 +76,18 @@ export class PageCache {
     readonly limit = threshold("ORBIT_CACHE_PAGES", 64),
   ) {}
 
+  async current(file: FilePage) {
+    try {
+      const full = await safePath(this.root, file.path);
+      return (
+        relative(this.root, full) === file.path &&
+        (await versionOf(full)) === file.version
+      );
+    } catch {
+      return false;
+    }
+  }
+
   invalidate(path?: string) {
     this.generation++;
     const old = this.pages.length;

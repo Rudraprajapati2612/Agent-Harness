@@ -158,6 +158,11 @@ export class EvidenceStore {
     return result;
   }
 
+  invalidFile(result: ToolExecution) {
+    const f = result.file;
+    return !!(f && this.cache && this.versions.get(f.path) !== f.version);
+  }
+
   register(
     result: ToolExecution,
     turn: number,
@@ -191,7 +196,7 @@ export class EvidenceStore {
         restores++;
       }
     }
-    const invalid = f && this.cache && this.versions.get(f.path) !== f.version;
+    const invalid = this.invalidFile(result);
     if (invalid) this.stats.evidenceInvalidated++;
     this.stats.evidenceCreated++;
     this.entries.set(result.id, {
