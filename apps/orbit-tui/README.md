@@ -68,7 +68,7 @@ Set `ORBIT_TOOLS=1` before launch to enable Agent mode with approval-gated write
 | Variable | Meaning |
 | --- | --- |
 | `AGENT_BUDGET` | Configured context budget in tokens, default 32,000. The harness reserves space for output and safety margin. |
-| `AGENT_CACHE=1` | Enable the existing ephemeral cache breakpoint. |
+| `AGENT_CACHE=0` | Disable ephemeral prompt caching (enabled by default). |
 | `AGENT_WEB` | Public reads default to on in Orbit. Use `0` or `false` to disable both web tools. |
 | `FIRECRAWL_API_KEY` | Enables `web_search`. Direct `web_fetch` and GitHub reads require no Firecrawl account. |
 | `GITHUB_TOKEN` | Optional GitHub API credential. Use a token restricted to reading public data. |
