@@ -3,9 +3,14 @@ import {
   MODEL,
   GATEWAY,
   contextConfig,
+  requestOutput,
   type ContextConfig,
 } from "../ContextManager/config";
-import { BudgetExceeded, estimateTokens } from "../ContextManager/budget";
+import {
+  BudgetExceeded,
+  estimateTokens,
+  type RequestContext,
+} from "../ContextManager/budget";
 import Anthropic from "@anthropic-ai/sdk";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -50,6 +55,16 @@ export function redact(text: string) {
         .replaceAll(JSON.stringify(key).slice(1, -1), "[redacted]");
   }
   return text;
+}
+
+// A model can echo the last sentence before continuing. Only trim a
+// substantial exact overlap, preserving short repeated code and punctuation.
+export function continuationSuffix(previous: string, next: string) {
+  if (!previous) return next;
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  for (let n = Math.min(12000, previous.length, next.length); n >= 32; n--)
+    if (previous.endsWith(next.slice(0, n))) return next.slice(n);
+  return next;
 }
 
 function createSender() {
@@ -102,6 +117,7 @@ export async function runAgent({
           redact(JSON.stringify(value, null, 2)),
           { flag: "wx", mode: 0o600 },
         );
+  let continuation: RequestContext | undefined;
   let output = "",
     reason = "turn_limit";
   try {
@@ -111,7 +127,7 @@ export async function runAgent({
       const req = {
         model: MODEL,
         max_tokens: state.config.output,
-        ...manager.build(),
+        ...(continuation ?? manager.build()),
       };
       const size = estimateTokens(req);
       const limit = state.budgets.at(-1)?.availableInput ?? state.config.input;
@@ -126,6 +142,14 @@ export async function runAgent({
           "standalone",
           req,
         );
+      const measured = state.budgets.at(-1)?.estimatedInput ?? size;
+      req.max_tokens = requestOutput(
+        state.config,
+        Math.max(measured, size),
+        limit,
+      );
+      const trace = state.traces.at(-1);
+      if (trace) trace.outputLimit = req.max_tokens;
       await record(base, req);
       const start = performance.now();
       let response: ResponseRecord;
@@ -144,6 +168,10 @@ export async function runAgent({
           ...failure,
           latency_ms: performance.now() - start,
         });
+        if (continuation && !interactive?.signal.aborted) {
+          reason = "max_tokens";
+          break;
+        }
         reason = "api_error";
         throw new Error(failure.message);
       }
@@ -155,12 +183,27 @@ export async function runAgent({
       const calls = response.content.filter(
         (block) => block.type === "tool_use",
       );
-      if (response.stop_reason !== "tool_use" || !calls.length) {
-        output = response.content
+      if (
+        response.stop_reason !== "tool_use" ||
+        !calls.length ||
+        req.tool_choice?.type === "none"
+      ) {
+        const text = response.content
           .filter((block) => block.type === "text")
           .map((block) => block.text)
           .join("\n");
+        const suffix = continuation ? continuationSuffix(output, text) : text;
+        output += suffix;
         reason = response.stop_reason ?? "unknown";
+        if (continuation) {
+          if (reason !== "end_turn" || !suffix.trim() || calls.length)
+            reason = "max_tokens";
+        } else if (reason === "max_tokens" && turn < MAX_TURNS) {
+          continuation = manager.continuation(req, redact(text));
+          if (continuation) continue;
+        } else if (reason === "tool_use") {
+          reason = "turn_limit";
+        }
         break;
       }
       const results = [];

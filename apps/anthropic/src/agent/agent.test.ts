@@ -52,10 +52,14 @@ test("agent prepares each turn and records usage, evidence and raw history", asy
       ).not.toContain("web_search");
       const blocks = req.messages.at(-1)!.content;
       if (typeof blocks === "string") throw new Error("Missing context");
-      expect(blocks.at(-2)).toMatchObject({
+      const marked = blocks.filter(
+        (b) => "cache_control" in b && b.cache_control,
+      );
+      expect(marked).toHaveLength(1);
+      expect(marked[0]).toMatchObject({
+        type: turn === 0 ? "text" : "tool_result",
         cache_control: { type: "ephemeral" },
       });
-      expect(blocks.at(-1)).not.toHaveProperty("cache_control");
       turn++;
       if (turn === 1)
         return {
@@ -250,8 +254,9 @@ test("turn limit, failed tools and model errors are captured without leaking sec
     },
   });
   expect(stopped.reason).toBe("turn_limit");
-  expect(stopped.state.errors).toHaveLength(20);
-  expect(stopped.state.messages).toHaveLength(41);
+  expect(stopped.state.errors).toHaveLength(19);
+  expect(stopped.state.messages).toHaveLength(40);
+  expect(stopped.state.executions).toHaveLength(19);
 
   const logDir = join(base, "failure");
   const previous = process.env.AICREDITS_API_KEY;
@@ -278,3 +283,109 @@ test("turn limit, failed tools and model errors are captured without leaking sec
     else process.env.AICREDITS_API_KEY = previous;
   }
 });
+
+test("cutoff continuation drops private and unfinished tool blocks, joins text and counts each request", async () => {
+  const { contextConfig } = await import("../ContextManager/config");
+  const requests: Anthropic.MessageCreateParamsNonStreaming[] = [];
+  const fragment =
+    "This is a sufficiently long sentence to detect an echoed prefix.";
+  const result = await runAgent({
+    root,
+    task,
+    config: contextConfig({ ORBIT_CONTEXT_DIAGNOSTICS: "1" }),
+    logDir: join(base, "continued"),
+    send: async (req) => {
+      requests.push(req);
+      if (requests.length === 1)
+        return { stop_reason: "tool_use", content: [entry] };
+      if (requests.length === 2)
+        return {
+          stop_reason: "max_tokens",
+          content: [
+            {
+              type: "thinking",
+              signature: "private-signature",
+              thinking: "private-content",
+            },
+            { type: "text", text: fragment, citations: null },
+            call("bad", "write_file", {
+              path: "bad.ts",
+              content: "unfinished-secret",
+            }),
+          ],
+          usage: {
+            output_tokens: 4096,
+            output_tokens_details: { thinking_tokens: 3701 },
+          },
+        };
+      return {
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: fragment + " Done.", citations: null }],
+        usage: { output_tokens: 40 },
+      };
+    },
+  });
+  expect(result.reason).toBe("end_turn");
+  expect(result.output).toBe(fragment + " Done.");
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.tool_choice).toEqual({ type: "none" });
+  expect(JSON.stringify(requests[2])).not.toContain("private-content");
+  expect(JSON.stringify(requests[2])).not.toContain("unfinished-secret");
+  expect(result.state.executions).toHaveLength(1);
+  expect(result.state.traces[1]).toMatchObject({
+    stop: "max_tokens",
+    thinkingTokens: 3701,
+  });
+  expect(result.state.traces[2]).toMatchObject({
+    phase: "continuation",
+    stop: "end_turn",
+  });
+  expect(result.state.tokens.output).toBe(4136);
+});
+for (const mode of [
+  "second cutoff",
+  "provider error",
+  "tool attempt",
+  "empty answer",
+  "no initial text",
+])
+  test("bounded continuation: " + mode, async () => {
+    let attempts = 0;
+    const result = await runAgent({
+      root,
+      task,
+      logDir: join(base, mode),
+      send: async (req) => {
+        if (++attempts === 1)
+          return {
+            stop_reason: "max_tokens",
+            content:
+              mode === "no initial text"
+                ? []
+                : [{ type: "text", text: "partial", citations: null }],
+          };
+        if (mode === "provider error") throw Error("private");
+        if (mode === "tool attempt")
+          return { stop_reason: "tool_use", content: [entry] };
+        if (mode === "empty answer")
+          return { stop_reason: "end_turn", content: [] };
+        if (mode === "no initial text") return final();
+        return {
+          stop_reason: "max_tokens",
+          content: [{ type: "text", text: " more", citations: null }],
+        };
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(result.state.executions).toHaveLength(0);
+    expect(result.reason).toBe(
+      mode === "no initial text" ? "end_turn" : "max_tokens",
+    );
+    expect(result.output).toBe(
+      mode === "no initial text"
+        ? "42"
+        : mode === "second cutoff"
+          ? "partial more"
+          : "partial",
+    );
+  });

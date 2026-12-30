@@ -1,3 +1,4 @@
+import { progressError } from "../../memory/progress";
 import { FileReadError } from "../filesystem/document";
 import { WebError } from "../web_search/http";
 import { registry as defaultRegistry } from "..";
@@ -47,11 +48,12 @@ export async function executeCall(
     isError = true;
     // Do not return third-party HTTP response bodies or filesystem details.
     result = asResult(
-      error instanceof WebError || error instanceof FileReadError
-        ? error.message
-        : error instanceof Error && error.name === "ZodError"
-          ? "Invalid arguments. Check the tool input schema."
-          : "Tool failed. Check the tool name, access and input.",
+      (name === "update_progress" ? progressError(error) : undefined) ??
+        (error instanceof WebError || error instanceof FileReadError
+          ? error.message
+          : error instanceof Error && error.name === "ZodError"
+            ? "Invalid arguments. Check the tool input schema."
+            : "Tool failed. Check the tool name, access and input."),
     );
   }
   const recovery =

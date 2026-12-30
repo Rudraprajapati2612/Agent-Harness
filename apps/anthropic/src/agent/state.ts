@@ -14,7 +14,15 @@ export type ResponseRecord = Pick<
 export class AgentState {
   // First raw exchange represented in the current append-only transcript.
   historyStart?: number;
+  phase: "investigation" | "synthesis" | "continuation" = "investigation";
   resets = 0;
+  lastReset?: {
+    request: number;
+    reason: "repeated_reads" | "watermark";
+    pairs: number;
+    retainedTokens: number;
+    removedTokens: number;
+  };
   rereadLoops = 0;
   failure?: import("../ContextManager/diagnostics").BudgetFailure;
   previousPayload = new Map<string, bigint>();
@@ -57,10 +65,19 @@ export class AgentState {
   }
 
   recordAssistant(response: ResponseRecord) {
-    this.assertReady();
+    if (this.phase === "continuation" && this.stops.at(-1) === "max_tokens") {
+      // The truncated assistant remains audit-only, never a tool invocation.
+      this.messages.push({
+        role: "user",
+        content: "Finish the answer without tools.",
+      });
+    } else this.assertReady();
     const content = structuredClone(response.content);
     for (const b of content) if (b.type === "text") this.evidence.link(b.text);
-    this.pending = content.filter((block) => block.type === "tool_use");
+    this.pending =
+      response.stop_reason === "tool_use"
+        ? content.filter((block) => block.type === "tool_use")
+        : [];
     if (response.stop_reason === "tool_use") {
       const ids = new Set(this.executions.map((r) => r.id));
       for (const call of this.pending) {

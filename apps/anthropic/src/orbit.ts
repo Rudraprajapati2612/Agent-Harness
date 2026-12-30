@@ -1,4 +1,4 @@
-import { GATEWAY, contextConfig } from "./ContextManager/config";
+import { GATEWAY, contextConfig, requestOutput } from "./ContextManager/config";
 import { BudgetExceeded, estimateTokens } from "./ContextManager/budget";
 import { EvidenceStore } from "./memory/evidence";
 import { PageCache } from "./memory/pages";
@@ -7,14 +7,14 @@ import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { runAgent, redact } from "./agent/agent";
+import { runAgent, redact, continuationSuffix } from "./agent/agent";
 import { ContextManager } from "./ContextManager/manager";
 import { orbitRegistry, intent, webConfig, diagnostics } from "./orbit/web";
 import { WebError, publicURL } from "./tools/web_search/http";
 import { executeCall } from "./tools/core/executor";
 import { Gate, actions, type Patch } from "./orbit/actions";
 import {
-  account,
+  recordUsage,
   capacity,
   fresh,
   model,
@@ -260,6 +260,8 @@ async function turn(id: number, text: string, signal: AbortSignal) {
     state.userTurn = id;
     if (!external) restoreDialogue(session, state);
     const costBefore = u.cost ?? 0;
+    let lastMessage = crypto.randomUUID();
+    let lastFragment = "";
     const result = await runAgent({
       root,
       task: text,
@@ -362,9 +364,18 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           report.estimatedInput = estimateTokens({ ...prepared, stream: true });
           if (report.estimatedInput > report.availableInput)
             throw new BudgetExceeded(report, "redacted", prepared);
+          prepared.max_tokens = Math.min(
+            prepared.max_tokens,
+            requestOutput(config, report.estimatedInput, report.availableInput),
+          );
         }
-        const message = crypto.randomUUID();
-        if (visible) visible += "\n\n";
+        const continuing = manager.state.phase === "continuation";
+        if (!continuing) lastMessage = crypto.randomUUID();
+        const message = lastMessage;
+        if (visible && !continuing) visible += "\n\n";
+        const startVisible = visible.length;
+        const currentTrace = manager.state.traces.at(-1);
+        if (currentTrace) currentTrace.outputLimit = prepared.max_tokens;
         modelStarted = true;
         u.requests++;
         let buffer = "";
@@ -401,7 +412,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           if (!evidenced) return;
           if (!visible) u.ttft = elapsed();
           buffer += delta;
-          flush(false);
+          if (!continuing) flush(false);
         });
         const response = await stream.finalMessage().catch((error) => {
           rejected =
@@ -409,7 +420,10 @@ async function turn(id: number, text: string, signal: AbortSignal) {
             (error.status === 401 || error.status === 403);
           throw error;
         });
+        if (continuing)
+          buffer = continuationSuffix(lastFragment, redact(buffer));
         flush(true);
+        lastFragment = visible.slice(startVisible);
         const trace = manager.state.traces.at(-1);
         if (
           trace &&
@@ -417,7 +431,14 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           /^[a-zA-Z0-9_-]{1,128}$/.test(stream.request_id)
         )
           trace.providerRequestId = redact(stream.request_id);
-        account(u, response.usage);
+        recordUsage(
+          session,
+          manager.state,
+          response.usage,
+          Array.isArray(prepared.system),
+          prepared.max_tokens,
+          response.stop_reason,
+        );
         emit({ type: "usage", usage: u });
         return response;
       },
@@ -512,6 +533,13 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       });
       return "failed";
     });
+    if (state?.config.diagnostics)
+      await store.saveTraces(session.session, state).catch(() => {
+        send({
+          type: "error",
+          text: "Context diagnostics could not be saved.",
+        });
+      });
     if (process.env.ORBIT_CONTEXT_DIAGNOSTICS === "1")
       console.error(
         JSON.stringify({
