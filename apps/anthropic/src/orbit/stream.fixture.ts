@@ -22,6 +22,14 @@ globalThis.fetch = Object.assign(
     const cutoff = process.env.ORBIT_FIXTURE_CUTOFF === "1";
     const first = requestCount++ === 0;
     const body = JSON.parse(String(init?.body));
+    const resume = process.env.ORBIT_FIXTURE_CONTINUE === "1";
+    if (
+      resume &&
+      requestCount === 3 &&
+      (body.tool_choice?.type !== "none" ||
+        !JSON.stringify(body.messages).includes("input.txt:1 partial claim"))
+    )
+      throw Error("Missing continuation");
     if ((cutoff && requestCount === 3) || (budget && requestCount === 4)) {
       const history = JSON.stringify(body.messages);
       for (const marker of [
@@ -99,9 +107,11 @@ globalThis.fetch = Object.assign(
           : {
               type: "text_delta",
               text:
-                (budget || cutoff) && requestCount === 2
+                (budget || cutoff || resume) && requestCount === 2
                   ? "input.txt:1 partial claim"
-                  : "Visible answer",
+                  : resume
+                    ? " completed."
+                    : "Visible answer",
             },
       },
       { type: "content_block_stop", index: 0 },
@@ -110,7 +120,7 @@ globalThis.fetch = Object.assign(
         delta: {
           stop_reason: first
             ? "tool_use"
-            : (budget || cutoff) && requestCount === 2
+            : (budget || cutoff || resume) && requestCount === 2
               ? "max_tokens"
               : "end_turn",
           stop_sequence: null,

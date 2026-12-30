@@ -22,12 +22,29 @@ interface Dialogue {
     requiresFreshRead: true;
   }[];
 }
+interface RequestUsage {
+  request: number;
+  iteration: number;
+  capacity: number;
+  cacheEnabled: boolean;
+  uncachedInput: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  outputLimit?: number;
+  thinkingTokens?: number;
+  phase?: AgentState["phase"];
+  stop?: Anthropic.Message["stop_reason"];
+  recovery?: AgentState["lastReset"];
+}
+
 export function fresh() {
   return {
     session: String(crypto.randomUUID()),
     time: Date.now(),
     messages: [] as Dialogue[],
     notes: [] as string[],
+    requestUsage: [] as RequestUsage[],
     usage: {
       requests: 0,
       tools: 0,
@@ -37,6 +54,10 @@ export function fresh() {
       input: undefined as number | undefined,
       output: undefined as number | undefined,
       cached: undefined as number | undefined,
+      cacheWrite: 0,
+      peak: undefined as number | undefined,
+      resets: 0,
+      lastReset: undefined as AgentState["lastReset"],
       used: undefined as number | undefined,
       ttft: undefined as number | undefined,
       cost: undefined as number | undefined,
@@ -206,6 +227,9 @@ export function account(u: Session["usage"], usage: Anthropic.Usage) {
     write = usage.cache_creation_input_tokens ?? 0;
   const input = usage.input_tokens + read + write;
   u.used = input + usage.output_tokens;
+  if (u.peak !== undefined || u.input === undefined)
+    u.peak = Math.max(u.peak ?? 0, u.used);
+  if (u.cacheWrite !== undefined) u.cacheWrite += write;
   u.input = (u.input ?? 0) + input;
   u.cached = (u.cached ?? 0) + read;
   u.output = (u.output ?? 0) + usage.output_tokens;
@@ -220,6 +244,40 @@ export function account(u: Session["usage"], usage: Anthropic.Usage) {
         1e6;
   }
 }
+export function recordUsage(
+  session: Session,
+  state: AgentState,
+  usage: Anthropic.Usage,
+  cacheEnabled: boolean,
+  outputLimit: number,
+  stop: Anthropic.Message["stop_reason"],
+) {
+  const u = session.usage;
+  account(u, usage);
+  const iteration = state.stops.length + 1;
+  const recovery =
+    state.lastReset?.request === iteration ? state.lastReset : undefined;
+  if (recovery) {
+    if (u.resets !== undefined) u.resets++;
+    u.lastReset = recovery;
+  }
+  session.requestUsage.push({
+    request: u.requests,
+    iteration,
+    capacity: u.capacity,
+    cacheEnabled,
+    uncachedInput: usage.input_tokens,
+    cacheRead: usage.cache_read_input_tokens ?? 0,
+    cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    output: usage.output_tokens,
+    outputLimit,
+    thinkingTokens: usage.output_tokens_details?.thinking_tokens ?? undefined,
+    phase: state.phase,
+    stop,
+    recovery,
+  });
+}
+
 export class Store {
   private dir: string;
   private enabled = process.env.ORBIT_HISTORY !== "0";
@@ -230,6 +288,17 @@ export class Store {
       "state",
       "orbit",
       new Bun.CryptoHasher("sha256").update(root).digest("hex"),
+    );
+  }
+  async saveTraces(session: string, state: AgentState) {
+    if (!this.enabled || !state.config.diagnostics || !state.traces.length)
+      return;
+    const dir = join(this.dir, "diagnostics");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(dir, state.sessionId + ".json"),
+      JSON.stringify({ session, requests: state.traces }),
+      { flag: "wx", mode: 0o600 },
     );
   }
   async saveFailure(failure: NonNullable<AgentState["failure"]>) {
@@ -267,6 +336,9 @@ export class Store {
       !data.usage
     )
       throw Error("Invalid session");
+    // Old sessions have only cumulative input and cache reads. Do not
+    // infer a write count or peak from their final request.
+    data.requestUsage ??= [];
     data.usage.capacity = capacity;
     return data;
   }

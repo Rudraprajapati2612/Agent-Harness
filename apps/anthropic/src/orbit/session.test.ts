@@ -81,6 +81,7 @@ test("offline SDK cutoff, disk resume and follow-up make exactly three provider 
         ORBIT_ROOT: root,
         ORBIT_HISTORY: "1",
         ORBIT_FIXTURE_CUTOFF: "1",
+        ORBIT_OUTPUT_CONTINUATION: "0",
         ORBIT_CONTEXT_DIAGNOSTICS: "1",
         AICREDITS_API_KEY: "offline-fixture",
       },
@@ -129,7 +130,51 @@ test("offline SDK cutoff, disk resume and follow-up make exactly three provider 
       if (e.type === "error") throw Error(e.text);
       if (e.type === "done") break;
     }
-    expect(usage.requests).toBe(3);
+    expect(usage).toMatchObject({
+      requests: 3,
+      cached: 12,
+      cacheWrite: 6,
+      input: 78,
+      peak: 31,
+      resets: 0,
+    });
+    const path = join(
+      root,
+      ".local",
+      "state",
+      "orbit",
+      new Bun.CryptoHasher("sha256").update(root).digest("hex"),
+    );
+    const saved = await Bun.file(join(path, session + ".json")).json();
+    expect(saved.requestUsage).toHaveLength(3);
+    expect(saved.requestUsage[2]).toMatchObject({
+      request: 3,
+      iteration: 1,
+      uncachedInput: 20,
+      cacheRead: 4,
+      cacheWrite: 2,
+      output: 5,
+      cacheEnabled: true,
+    });
+    const files = await Array.fromAsync(
+      new Bun.Glob("*.json").scan(join(path, "diagnostics")),
+    );
+    expect(files).toHaveLength(2);
+    for (const name of files) {
+      const text = await Bun.file(join(path, "diagnostics", name)).text();
+      expect(JSON.parse(text).requests[0]).toMatchObject({
+        actualInput: 26,
+        cacheRead: 4,
+        cacheWrite: 2,
+      });
+      for (const secret of [
+        "input.txt",
+        "fixture value",
+        "private",
+        "offline-fixture",
+      ])
+        expect(text).not.toContain(secret);
+    }
     expect(
       JSON.parse((await logs.next()).value!).previousFindingsRestored,
     ).toBe(1);
@@ -233,6 +278,71 @@ test("context rejection reports size, persists safe diagnostics and restores vis
     await until("ready");
     send({ type: "submit", id: 2, text: "continue" });
     await until("done");
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("streamed continuation joins the same message and persists one complete answer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "orbit-continued-"));
+  await writeFile(join(root, "input.txt"), "fixture value");
+  const child = spawn(
+    process.execPath,
+    [
+      "--no-env-file",
+      "--preload",
+      join(import.meta.dir, "stream.fixture.ts"),
+      join(import.meta.dir, "../orbit.ts"),
+    ],
+    {
+      env: {
+        HOME: root,
+        PATH: process.env.PATH,
+        ORBIT_ROOT: root,
+        ORBIT_HISTORY: "1",
+        ORBIT_FIXTURE_CONTINUE: "1",
+        ORBIT_CONTEXT_DIAGNOSTICS: "1",
+        AICREDITS_API_KEY: "offline-fixture",
+      },
+    },
+  );
+  try {
+    child.stdin.write(
+      JSON.stringify({ v: 1, type: "submit", id: 1, text: "read input" }) +
+        "\n",
+    );
+    const events = [];
+    for await (const line of createInterface({ input: child.stdout })) {
+      const e = JSON.parse(line);
+      events.push(e);
+      if (e.type === "done" || e.type === "error") break;
+    }
+    expect(events.at(-1)?.type).toBe("done");
+    const deltas = events.filter((e) => e.type === "delta");
+    expect(new Set(deltas.map((e) => e.message)).size).toBe(1);
+    const answer = "input.txt:1 partial claim completed.";
+    expect(deltas.map((e) => e.text).join("")).toBe(answer);
+    const path = join(
+      root,
+      ".local",
+      "state",
+      "orbit",
+      new Bun.CryptoHasher("sha256").update(root).digest("hex"),
+    );
+    const files = await Array.fromAsync(new Bun.Glob("*.json").scan(path));
+    expect(files).toHaveLength(1);
+    const session = await Bun.file(join(path, files[0]!)).json();
+    expect(session.messages).toHaveLength(2);
+    expect(session.messages[1]).toEqual({ user: false, text: answer });
+    expect(session.requestUsage.map((r: { stop: string }) => r.stop)).toEqual([
+      "tool_use",
+      "max_tokens",
+      "end_turn",
+    ]);
+    expect(session.requestUsage[2].phase).toBe("continuation");
+    expect(session.usage.tools).toBe(1);
   } finally {
     child.stdin.end();
     child.kill();
