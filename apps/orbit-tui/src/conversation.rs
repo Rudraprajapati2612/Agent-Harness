@@ -27,73 +27,6 @@ pub fn wrap(t: &str, w: usize) -> Vec<String> {
     }
     lines
 }
-fn markdown(t: &str, fenced: bool) -> Row {
-    let mut l = Row::default();
-    if fenced || t.starts_with("```") {
-        l.push_span(s(t, CYAN));
-        return l.bg(SURFACE);
-    }
-    let heading = t.starts_with('#');
-    let mut bold = heading;
-    for part in t.trim_start_matches('#').split("**") {
-        for (i, t) in part.split('`').enumerate() {
-            let color = if i % 2 == 1 {
-                AMBER
-            } else if t.starts_with("- ") {
-                SECOND
-            } else {
-                TEXT
-            };
-            for token in t.split_inclusive(' ') {
-                let v = s(
-                    token,
-                    if token.contains('/') && token.contains('.') {
-                        CYAN
-                    } else {
-                        color
-                    },
-                );
-                l.push_span(if bold { v.bold() } else { v })
-            }
-        }
-        bold = !bold;
-    }
-    l
-}
-fn markdown_rows(t: &str, fenced: bool, w: usize) -> Vec<Row> {
-    let styled = markdown(t, fenced);
-    let plain = styled
-        .spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect::<String>();
-    let mut spans = styled.spans.iter();
-    let mut span = spans.next();
-    let mut used = 0;
-    wrap(&plain, w)
-        .into_iter()
-        .map(|text| {
-            let mut row = line("  ", TEXT).style(styled.style);
-            let mut remaining = text.len();
-            while remaining > 0 {
-                let part = span.unwrap();
-                let n = remaining.min(part.content.len() - used);
-                row.push_span(Span::styled(
-                    part.content[used..used + n].to_owned(),
-                    part.style,
-                ));
-                remaining -= n;
-                used += n;
-                if used == part.content.len() {
-                    span = spans.next();
-                    used = 0;
-                }
-            }
-            row
-        })
-        .collect()
-}
-
 pub struct Tool {
     pub id: String,
     pub op: String,
@@ -108,58 +41,19 @@ impl Tool {
             "Read" | "Search" | "List" | "Read local" | "Search code"
         )
     }
-    fn row(&self, w: usize) -> (Row, bool) {
-        let (icon, color, detail) = match &self.result {
-            Some((true, d)) => ("✓", OK, d.as_str()),
-            Some((false, d)) => ("✗", FAIL, d.as_str()),
-            None => ("⠋", ACTIVE, "running"),
-        };
-        let left = Line::from(vec![
-            s(format!("  {icon} "), color),
-            s(
-                format!(
-                    "{:<8}",
-                    if self.op.len() >= 8 {
-                        format!("{} ", self.op)
-                    } else {
-                        self.op.clone()
-                    }
-                ),
-                if self.result.is_none() {
-                    ACTIVE
-                } else {
-                    SECOND
-                },
-            ),
-            s(&self.target, if self.op == "Run" { TEXT } else { CYAN }),
-        ]);
-        if detail.contains('\n') || self.target.contains('\n') || left.width() + detail.width() > w
-        {
-            (left, true)
-        } else {
-            (
-                pair(
-                    left,
-                    line(detail, if color == FAIL { FAIL } else { MUTED }),
-                    w,
-                ),
-                false,
-            )
-        }
-    }
 }
 enum Block {
     User(String),
     Text {
         id: String,
         body: String,
-        first: bool,
-        fenced: bool,
+        literal: bool,
     },
     Tools(Vec<Tool>),
     Notice(String, Color),
+    Summary(String, String),
 }
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub enum ScrollMode {
     #[default]
     FollowingLatest,
@@ -200,89 +94,103 @@ impl ConversationScroll {
     }
 }
 
-// Blocks are append-only. Within a block, count displayed text without
-// continuation indents so the same character stays in view after reflow.
-fn anchor_len(row: &Row) -> usize {
-    match row.spans.first().map(|s| s.content.as_ref()) {
-        Some("  " | "│ " | "    ") => row.spans[1..]
-            .iter()
-            .map(|s| s.content.len())
-            .sum::<usize>()
-            .max(1),
-        // Headers, separators, tool summaries and blank rows are atomic.
-        _ => 1,
-    }
+use crate::{
+    document::{Document, Kind, Logical},
+    layout::*,
+    protocol::plain,
+};
+use std::collections::BTreeSet;
+#[derive(Default, Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Compact,
+    #[default]
+    Normal,
+    Focus,
+    Verbose,
 }
 
 #[derive(Default)]
 pub struct Conversation {
     blocks: Vec<Block>,
     running: Vec<(usize, usize)>,
-    cache: Vec<Row>,
+    changed_blocks: BTreeSet<usize>,
+    pub docs: Vec<Document>,
+    pub cache: Vec<Visual>,
     width: usize,
     dirty: Option<usize>,
+    // First visual row of the unfinished top-level Markdown node.
+    resume: Option<(usize, usize, usize)>,
     offsets: Vec<usize>,
     pub scroll: ConversationScroll,
     pub expanded: bool,
+    pub numbers: bool,
+    pub mode: Mode,
+    pub prose: usize,
+    pub selection: Option<Selection>,
+    pub folds: BTreeSet<Id>,
+    pub focus: Option<Id>,
+    pub hits: Vec<Selection>,
+    pub active_hit: usize,
+    pub query: Option<String>,
+    pub destination: Option<Pos>,
+    pub restore: Option<(ScrollMode, usize)>,
 }
 impl Conversation {
-    fn invalidate(&mut self, i: usize) {
+    pub fn invalidate(&mut self, i: usize) {
+        self.resume = None;
+        self.mark_dirty(i)
+    }
+    fn mark_dirty(&mut self, i: usize) {
         self.dirty = Some(self.dirty.unwrap_or(i).min(i))
     }
     fn changed(&mut self, i: usize) {
+        self.changed_blocks.insert(i);
         if self.scroll.mode == ScrollMode::ReadingHistory {
             self.scroll.unread = true;
         }
-        self.invalidate(i)
+        self.mark_dirty(i)
     }
     fn add(&mut self, b: Block) {
         self.changed(self.blocks.len());
-        self.blocks.push(b)
+        self.blocks.push(b);
+        self.docs.push(Document::default())
     }
     pub fn toggle(&mut self) {
         self.expanded = !self.expanded;
         self.invalidate(0)
     }
     pub fn user(&mut self, text: String) {
-        self.add(Block::User(clean(&text)))
+        self.add(Block::User(plain(&text)))
+    }
+    pub fn summary(&mut self, text: String, extra: String) {
+        self.add(Block::Summary(text, extra))
     }
     pub fn notice(&mut self, text: String, c: Color) {
-        self.add(Block::Notice(clean(&text), c))
+        self.add(Block::Notice(plain(&text), c))
     }
     pub fn delta(&mut self, id: String, text: String) {
-        // A delta invalidates only the unfinished logical line. Completed lines
-        // retain their styled rows until the terminal width changes.
-        let text = clean(&text);
-        let mut parts = text.split('\n');
-        let first = parts.next().unwrap_or("");
+        self.append(id, text, false)
+    }
+    pub fn append(&mut self, id: String, text: String, literal: bool) {
         if let Some(Block::Text { id: last, body, .. }) = self.blocks.last_mut()
             && last == &id
         {
-            body.push_str(first);
-            self.changed(self.blocks.len() - 1);
+            body.push_str(&text);
+            self.changed(self.blocks.len() - 1)
         } else {
             self.add(Block::Text {
-                id: id.clone(),
-                body: first.into(),
-                first: true,
-                fenced: false,
+                id,
+                body: text,
+                literal,
             })
-        }
-        for part in parts {
-            let fenced = matches!(self.blocks.last(),Some(Block::Text{body,fenced,..}) if *fenced!=body.starts_with("```"));
-            self.add(Block::Text {
-                id: id.clone(),
-                body: part.into(),
-                first: false,
-                fenced,
-            });
         }
     }
     pub fn tool(&mut self, id: String, op: String, target: String) {
         let tool = Tool {
             id,
             op: clean(&op),
-            target: clean(&target),
+            target: plain(&target),
             result: None,
             since: Instant::now(),
         };
@@ -298,17 +206,22 @@ impl Conversation {
             self.add(Block::Tools(vec![tool]))
         }
     }
-    pub fn result(&mut self, id: &str, ok: bool, detail: String) {
+    pub fn result(&mut self, id: &str, ok: bool, detail: String) -> Option<String> {
+        let mut command = None;
         for (index, &(block, slot)) in self.running.iter().enumerate().rev() {
             if let Block::Tools(tools) = &mut self.blocks[block]
                 && tools[slot].id == id
             {
-                tools[slot].result = Some((ok, clean(&detail)));
+                if tools[slot].op == "Run" && (ok || detail.starts_with("exit ")) {
+                    command = Some(tools[slot].target.clone())
+                }
+                tools[slot].result = Some((ok, plain(&detail)));
                 self.running.remove(index);
                 self.changed(block);
                 break;
             }
         }
+        command
     }
     pub fn active(&self) -> Option<&Tool> {
         let &(block, slot) = self.running.last()?;
@@ -318,8 +231,464 @@ impl Conversation {
         }
     }
     pub fn finish(&mut self) {
+        // Reference definitions may affect earlier paragraphs.
+        if let Some(Block::Text { body, .. }) = self.blocks.last()
+            && body.contains("]:")
+        {
+            self.docs.last_mut().unwrap().finalize();
+            self.resume = None;
+            self.changed(self.blocks.len() - 1)
+        }
         while let Some(t) = self.active() {
-            self.result(&t.id.clone(), false, "stopped".into())
+            self.result(&t.id.clone(), false, "stopped".into());
+        }
+    }
+    pub fn reset(&mut self) {
+        *self = Self {
+            mode: self.mode,
+            prose: self.prose,
+            expanded: self.mode == Mode::Verbose,
+            numbers: self.numbers,
+            ..Default::default()
+        }
+    }
+    pub fn configure(&mut self, mode: Mode, prose: usize) {
+        self.mode = mode;
+        self.prose = prose;
+        self.expanded = mode == Mode::Verbose;
+        self.invalidate(0)
+    }
+    pub fn collect(&self, range: Option<Selection>) -> String {
+        let (a, b) = range.unwrap_or(((0, 0, 0), (usize::MAX, usize::MAX, usize::MAX)));
+        let mut text = String::new();
+        let mut prev = None;
+        for (i, doc) in self
+            .docs
+            .iter()
+            .enumerate()
+            .take(b.0.saturating_add(1))
+            .skip(a.0)
+        {
+            for (j, l) in doc.lines.iter().enumerate() {
+                if !l.visible
+                    || matches!(l.kind, Kind::Header { .. } | Kind::Rule)
+                    || (i, j) < (a.0, a.1)
+                    || (i, j) > (b.0, b.1)
+                {
+                    continue;
+                }
+                let start = if (i, j) == (a.0, a.1) { a.2 } else { 0 };
+                let end = if (i, j) == (b.0, b.1) {
+                    b.2.min(l.text.len())
+                } else {
+                    l.text.len()
+                };
+                if let Some(value) = l.text.get(start..end) {
+                    if let Some(last) = prev {
+                        if i != last || l.gap {
+                            text.push('\n')
+                        }
+                        text.push(if matches!(l.kind, Kind::Cell { col: 1.., .. }) {
+                            '\t'
+                        } else {
+                            '\n'
+                        })
+                    }
+                    if start == 0 && !matches!(l.kind, Kind::Tool) && !l.prefix.contains('│') {
+                        text.push_str(&l.prefix)
+                    }
+                    text.push_str(value);
+                    prev = Some(i);
+                }
+            }
+        }
+        text
+    }
+    pub fn locate(&self, pos: Pos) -> Option<usize> {
+        let start = *self.offsets.get(pos.0)?;
+        let end = self
+            .offsets
+            .get(pos.0 + 1)
+            .copied()
+            .unwrap_or(self.cache.len());
+        let mut fallback = start;
+        for (i, row) in self.cache.iter().enumerate().take(end).skip(start) {
+            if row.action == Some((pos.0, pos.1)) && row.parts.is_empty() {
+                return Some(i);
+            }
+            if row.anchor() <= pos {
+                fallback = i
+            }
+            if row
+                .parts
+                .iter()
+                .any(|p| p.line == pos.1 && (p.bytes.contains(&pos.2) || p.bytes.start == pos.2))
+            {
+                return Some(i);
+            }
+        }
+        Some(fallback)
+    }
+    pub fn jump(&mut self, forward: bool, user: bool) {
+        let top = self.scroll.offset;
+        let mut targets = self.blocks.iter().enumerate().filter_map(|(i, b)| {
+            if matches!(
+                (b, user),
+                (Block::User(_), true) | (Block::Text { .. }, false)
+            ) {
+                self.offsets.get(i).copied()
+            } else {
+                None
+            }
+        });
+        let dest = if forward {
+            targets.find(|&v| v > top)
+        } else {
+            targets.rfind(|&v| v < top)
+        };
+        if let Some(n) = dest {
+            self.scroll.offset = n;
+            self.scroll.move_by(0)
+        }
+    }
+    pub fn toggle_fold(&mut self, id: Id, closed: bool) {
+        if closed {
+            self.folds.insert(id);
+        } else {
+            self.folds.remove(&id);
+        }
+        self.scroll.mode = ScrollMode::ReadingHistory;
+        self.invalidate(id.0)
+    }
+    pub fn search(&mut self, query: String) {
+        self.query = Some(query);
+        self.active_hit = 0;
+        self.find_matches();
+        self.destination = self.hits.first().map(|m| m.0);
+    }
+    fn find_matches(&mut self) {
+        self.hits.clear();
+        let Some(q) = self.query.as_ref().filter(|v| !v.is_empty()) else {
+            return;
+        };
+        let Ok(re) = regex::RegexBuilder::new(&regex::escape(q))
+            .case_insensitive(true)
+            .build()
+        else {
+            return;
+        };
+        for (i, d) in self.docs.iter().enumerate() {
+            for (j, l) in d.lines.iter().enumerate() {
+                self.hits.extend(
+                    re.find_iter(&l.text)
+                        .map(|m| ((i, j, m.start()), (i, j, m.end()))),
+                )
+            }
+        }
+    }
+    fn parse(&mut self, i: usize) {
+        let d = &mut self.docs[i];
+        match &self.blocks[i] {
+            Block::User(t) => *d = Document::literal(t, TEXT),
+            Block::Notice(t, c) => *d = Document::literal(t, *c),
+            Block::Summary(t, extra) => {
+                *d = Document::literal(t, SECOND);
+                d.lines[0].spans = line(&d.lines[0].text, OK);
+                if !extra.is_empty() {
+                    d.lines
+                        .push(Logical::new(Kind::Literal, line(extra, MUTED)))
+                }
+            }
+            Block::Text { body, literal, .. } => {
+                let text = plain(body);
+                if *literal {
+                    *d = Document::literal(&text, TEXT)
+                } else {
+                    // An unfinished inline marker can disappear or a paragraph
+                    // can turn into table cells. Recover a selected run by
+                    // matching its literal text in the affected document.
+                    let selected = self.selection.and_then(|(a, b)| {
+                        if a.0 != i || b.0 != i || a.1 != b.1 || a.2 == b.2 {
+                            return None;
+                        }
+                        Some((a, b, d.lines.get(a.1)?.text.get(a.2..b.2)?.to_owned()))
+                    });
+                    d.update(&text);
+                    if let Some((a, b, value)) = selected
+                        && d.lines.get(a.1).and_then(|l| l.text.get(a.2..b.2))
+                            != Some(value.as_str())
+                    {
+                        self.selection = d
+                            .lines
+                            .iter()
+                            .enumerate()
+                            .skip(a.1.saturating_sub(1))
+                            .filter_map(|(j, l)| {
+                                l.text
+                                    .match_indices(&value)
+                                    .min_by_key(|(n, _)| n.abs_diff(a.2))
+                                    .map(|(n, _)| ((i, j, n), (i, j, n + value.len())))
+                            })
+                            .min_by_key(|(p, _)| p.1.abs_diff(a.1))
+                    }
+                }
+            }
+            Block::Tools(v) => {
+                d.lines.clear();
+                for t in v {
+                    let (icon, color) = match t.result {
+                        Some((true, _)) => ("✓", OK),
+                        Some((false, _)) => ("✗", FAIL),
+                        None => ("⠋", ACTIVE),
+                    };
+                    let mut target = t.target.split('\n');
+                    let mut l = Logical::new(
+                        Kind::Tool,
+                        Line::from(vec![
+                            s(format!("{} ", t.op), SECOND),
+                            s(
+                                target.next().unwrap_or(""),
+                                if t.op == "Run" { TEXT } else { CYAN },
+                            ),
+                        ]),
+                    );
+                    l.prefix = icon.into();
+                    l.spans.style = l.spans.style.fg(color);
+                    d.lines.push(l);
+                    for v in target {
+                        d.lines.push(Logical::new(Kind::Literal, line(v, TEXT)))
+                    }
+                    if let Some((ok, detail)) = &t.result {
+                        for v in detail.split('\n') {
+                            d.lines.push(Logical::new(
+                                Kind::Literal,
+                                line(v, if *ok { MUTED } else { FAIL }),
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn layout_block(&mut self, i: usize, w: usize, first: usize) {
+        let b = &self.blocks[i];
+        let rows = &mut self.cache;
+        let keep = self.docs[i].keep;
+        let lines = &mut self.docs[i].lines;
+        let dense = matches!(self.mode, Mode::Compact | Mode::Focus);
+        let search = self.query.is_some();
+        let add = |r| Visual::decoration(i, r);
+        if first == 0 {
+            if !rows.is_empty() && !dense {
+                rows.push(add(Row::default()))
+            }
+            match b {
+                Block::User(_) => rows.push(add(line("│ USER", BRAND).bold())),
+                Block::Text { literal: false, .. } if !dense => {
+                    rows.push(add(line("  ORBIT", MUTED).bold()))
+                }
+                Block::Tools(v) => {
+                    let explore = v[0].explore();
+                    if (explore || dense)
+                        && v.iter().all(|t| matches!(t.result, Some((true, _))))
+                        && !search
+                    {
+                        let n = v
+                            .iter()
+                            .filter(|t| matches!(t.op.as_str(), "Search" | "Search code"))
+                            .count();
+                        let label = if explore {
+                            format!(
+                                "Explored {} files and {n} search{}",
+                                v.len() - n,
+                                if n == 1 { "" } else { "es" }
+                            )
+                        } else {
+                            format!("{} operations", v.len())
+                        };
+                        rows.push(add(line(
+                            format!(
+                                "  {} {label}  (Tab to toggle)",
+                                if self.expanded { "▾" } else { "▸" }
+                            ),
+                            SECOND,
+                        )));
+                        if !self.expanded {
+                            for l in lines {
+                                l.visible = false
+                            }
+                            return;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let prose = match (self.mode, self.prose) {
+            (_, usize::MAX) => w,
+            (_, n) if n > 0 => n.saturating_add(2).min(w),
+            (Mode::Focus, _) => w.min(86),
+            _ => w.min(match w + 4 {
+                0..=109 => 98,
+                110..=139 => 112,
+                140..=189 => 122,
+                _ => 132,
+            }),
+        };
+        let mut hide = None;
+        let mut skip_code = false;
+        let mut number = 0usize;
+        let mut j = first;
+        while j < lines.len() {
+            if j == keep
+                && keep != 0
+                && self.folds.is_empty()
+                && !self.numbers
+                && i + 1 == self.blocks.len()
+            {
+                self.resume = Some((i, j, rows.len()))
+            }
+            let id = (i, j);
+            let closed = !search && self.folds.contains(&id);
+            let l = &mut lines[j];
+            if let Kind::Heading(n) = l.kind
+                && hide.is_some_and(|level| n <= level)
+            {
+                hide = None
+            }
+            if !matches!(l.kind, Kind::Code) {
+                skip_code = false
+            }
+            l.visible = hide.is_none() && !skip_code;
+            if matches!(b, Block::Summary(..)) && !search {
+                l.visible = match self.mode {
+                    Mode::Focus | Mode::Compact => j == 0,
+                    Mode::Normal => j <= 1,
+                    Mode::Verbose => true,
+                }
+            }
+            if !l.visible {
+                j += 1;
+                continue;
+            }
+            if l.gap && !dense && j > 0 {
+                rows.push(add(Row::default()))
+            }
+            let arrow = if closed { "▸" } else { "▾" };
+            match &l.kind {
+                Kind::Heading(n) => {
+                    if closed {
+                        hide = Some(*n)
+                    }
+                    flow(
+                        rows,
+                        id,
+                        l,
+                        prose,
+                        line(format!("  {arrow} "), MUTED),
+                        line("    ", MUTED),
+                    )
+                }
+                Kind::Header {
+                    lang,
+                    source,
+                    complete,
+                } => {
+                    skip_code = closed;
+                    number = 0;
+                    let label = format!(
+                        "{}{} lines  ",
+                        if *complete { "Copy · " } else { "" },
+                        source.lines().count()
+                    );
+                    let left = format!(
+                        "  {arrow} {}",
+                        lang.graphemes(true)
+                            .take(w.saturating_sub(label.width() + 5) / 2)
+                            .collect::<String>()
+                    );
+                    let mut row =
+                        add(pair(line(left, SECOND).bold(), line(&label, CYAN), w).bg(SURFACE));
+                    row.action = Some(id);
+                    row.copy = complete.then_some(w.saturating_sub(label.width()));
+                    rows.push(row)
+                }
+                Kind::Code => {
+                    number += 1;
+                    let prefix = if self.numbers {
+                        format!("{number:>5}  ")
+                    } else {
+                        "  ".into()
+                    };
+                    flow(
+                        rows,
+                        id,
+                        l,
+                        w,
+                        line(&prefix, MUTED).bg(CODE),
+                        line(" ".repeat(prefix.len()), MUTED).bg(CODE),
+                    )
+                }
+                Kind::Cell { cols, .. } => {
+                    let cols = *cols;
+                    let count = 1 + lines[j + 1..]
+                        .iter()
+                        .take_while(|l| matches!(l.kind, Kind::Cell { first: false, .. }))
+                        .count();
+                    for cell in &mut lines[j..j + count] {
+                        cell.visible = true
+                    }
+                    table(rows, i, j, &lines[j..j + count], cols.max(1), w);
+                    j += count;
+                    continue;
+                }
+                Kind::Rule => rows.push(add(rule(w))),
+                Kind::Tool => flow(
+                    rows,
+                    id,
+                    l,
+                    w,
+                    line(
+                        format!("  {} ", l.prefix),
+                        l.spans.style.fg.unwrap_or(MUTED),
+                    ),
+                    line("    ", MUTED),
+                ),
+                _ => {
+                    let prefix = match b {
+                        Block::User(_) => "│ ".into(),
+                        Block::Tools(_) => "    ".into(),
+                        _ => format!("  {}", l.prefix),
+                    };
+                    let limit = if matches!(l.kind, Kind::Prose)
+                        && !l
+                            .text
+                            .split_whitespace()
+                            .any(|s| s.len() > prose / 2 && s.contains('/'))
+                    {
+                        prose
+                    } else {
+                        w
+                    };
+                    let rest = " ".repeat(prefix.width());
+                    flow(
+                        rows,
+                        id,
+                        l,
+                        limit,
+                        line(
+                            prefix,
+                            if matches!(b, Block::User(_)) {
+                                BRAND
+                            } else {
+                                MUTED
+                            },
+                        ),
+                        line(rest, MUTED),
+                    )
+                }
+            }
+            j += 1;
         }
     }
     pub fn rows(&mut self, w: usize, h: usize, spinner: &str) -> Vec<Row> {
@@ -328,169 +697,82 @@ impl Conversation {
             self.invalidate(0)
         }
         if let Some(from) = self.dirty.take() {
-            let anchor = if self.scroll.mode == ScrollMode::ReadingHistory
-                && self.scroll.offset < self.cache.len()
-            {
-                let index = self
-                    .offsets
-                    .partition_point(|&start| start <= self.scroll.offset)
-                    - 1;
-                (index >= from).then(|| {
-                    let pos: usize = self.cache[self.offsets[index]..self.scroll.offset]
-                        .iter()
-                        .map(anchor_len)
-                        .sum();
-                    (index, pos)
-                })
+            let anchor = if self.scroll.mode == ScrollMode::ReadingHistory {
+                self.cache
+                    .get(self.scroll.offset)
+                    .filter(|r| r.block >= from)
+                    .map(|r| {
+                        (
+                            r.anchor(),
+                            (r.parts.is_empty() && r.action.is_none())
+                                .then_some(self.scroll.offset - self.offsets[r.block]),
+                        )
+                    })
             } else {
                 None
             };
-            self.cache
-                .truncate(self.offsets.get(from).copied().unwrap_or(self.cache.len()));
+            let resume = self
+                .resume
+                .take()
+                .filter(|(i, _, _)| *i == from && self.changed_blocks.contains(i));
+            let offset = self.offsets.get(from).copied().unwrap_or(self.cache.len());
+            self.cache.truncate(resume.map_or(offset, |(_, _, n)| n));
             self.offsets.truncate(from);
-            for b in &self.blocks[from..] {
-                self.offsets.push(self.cache.len());
-                if !self.cache.is_empty() && !matches!(b, Block::Text { first: false, .. }) {
-                    self.cache.push(Row::default())
+            for i in from..self.blocks.len() {
+                self.offsets
+                    .push(if i == from { offset } else { self.cache.len() });
+                if self.changed_blocks.remove(&i) {
+                    self.parse(i)
                 }
-                match b {
-                    Block::User(t) => {
-                        self.cache.push(line("│ USER", BRAND).bold());
-                        self.cache.extend(
-                            wrap(t, w - 2)
-                                .into_iter()
-                                .map(|v| Line::from(vec![s("│ ", BRAND), s(v, TEXT)])),
-                        );
-                    }
-                    Block::Text {
-                        body,
-                        first,
-                        fenced,
-                        ..
-                    } => {
-                        if *first {
-                            self.cache.push(if body.starts_with("**") {
-                                rule(w)
-                            } else {
-                                line("  ORBIT", MUTED).bold()
-                            });
-                        }
-                        self.cache.extend(markdown_rows(body, *fenced, w - 2));
-                    }
-                    Block::Notice(t, c) => {
-                        for v in wrap(t, w - 2) {
-                            let mut l = Row::from("  ");
-                            for part in v.split_inclusive(' ') {
-                                l.push_span(s(
-                                    part,
-                                    if part.starts_with('+') {
-                                        OK
-                                    } else if part.starts_with('-') {
-                                        FAIL
-                                    } else {
-                                        *c
-                                    },
-                                ))
-                            }
-                            self.cache.push(l)
-                        }
-                    }
-                    Block::Tools(v) => {
-                        if v[0].explore() && v.iter().all(|t| matches!(t.result, Some((true, _)))) {
-                            let n = v
-                                .iter()
-                                .filter(|t| matches!(t.op.as_str(), "Search" | "Search code"))
-                                .count();
-                            let label = format!(
-                                "Explored {} files and {n} search{}",
-                                v.len() - n,
-                                if n == 1 { "" } else { "es" }
-                            );
-                            let secs: f64 = v
-                                .iter()
-                                .filter_map(|t| {
-                                    t.result
-                                        .as_ref()?
-                                        .1
-                                        .split_whitespace()
-                                        .last()?
-                                        .trim_end_matches('s')
-                                        .parse::<f64>()
-                                        .ok()
-                                })
-                                .sum();
-                            self.cache.push(pair(
-                                Line::from(vec![
-                                    s(if self.expanded { "  ▾ " } else { "  ▸ " }, BRAND),
-                                    s(label, TEXT),
-                                    s("  (Tab to toggle)", MUTED),
-                                ]),
-                                line(format!("{secs:.2}s"), MUTED),
-                                w,
-                            ));
-                            if !self.expanded {
-                                continue;
-                            }
-                        }
-                        for t in v {
-                            let (mut row, separate) = t.row(w);
-                            let target = row.width() > w || t.target.contains('\n');
-                            if target {
-                                row.spans.truncate(2);
-                                self.cache.push(row);
-                                self.cache.extend(
-                                    wrap(&t.target, w - 4)
-                                        .into_iter()
-                                        .map(|v| Line::from(vec![s("    ", TEXT), s(v, CYAN)])),
-                                );
-                            } else {
-                                self.cache.push(row);
-                            }
-                            if let Some((ok, detail)) = &t.result
-                                && (self.expanded || !t.explore() || !ok)
-                                && separate
-                            {
-                                self.cache.extend(wrap(detail, w - 4).into_iter().map(|v| {
-                                    Line::from(vec![
-                                        s("    ", TEXT),
-                                        s(v, if *ok { MUTED } else { FAIL }),
-                                    ])
-                                }));
-                            }
-                        }
-                    }
+                self.layout_block(i, w, resume.filter(|t| t.0 == i).map_or(0, |t| t.1))
+            }
+            if self.query.is_some() {
+                self.find_matches()
+            }
+            if let Some((pos, decoration)) = anchor {
+                self.scroll.offset = if let Some(delta) = decoration {
+                    (self.offsets[pos.0] + delta).min(
+                        self.offsets
+                            .get(pos.0 + 1)
+                            .copied()
+                            .unwrap_or(self.cache.len())
+                            .saturating_sub(1),
+                    )
+                } else {
+                    self.locate(pos).unwrap_or(0)
                 }
             }
-            if let Some((index, mut pos)) = anchor {
-                let start = self.offsets[index];
-                let end = self
-                    .offsets
-                    .get(index + 1)
-                    .copied()
-                    .unwrap_or(self.cache.len());
-                for i in start..end {
-                    self.scroll.offset = i;
-                    let len = anchor_len(&self.cache[i]);
-                    if pos < len {
-                        break;
-                    }
-                    pos -= len;
-                }
-            }
+        }
+        if let Some(pos) = self.destination.take()
+            && let Some(n) = self.locate(pos)
+        {
+            self.scroll.mode = ScrollMode::ReadingHistory;
+            self.scroll.offset = n.saturating_sub(h / 3);
+        }
+        if let Some((mode, n)) = self.restore.take() {
+            self.scroll.mode = mode;
+            self.scroll.offset = n
         }
         self.scroll.layout(self.cache.len(), h);
-        let mut rows = self.cache[self.scroll.offset..]
+        self.cache[self.scroll.offset..]
             .iter()
             .take(h)
-            .cloned()
-            .collect::<Vec<_>>();
-        for l in &mut rows {
-            if let Some(icon) = l.spans.first_mut()
-                && icon.content == "  ⠋ "
-            {
-                icon.content = format!("  {spinner} ").into()
-            }
-        }
-        rows
+            .map(|v| {
+                let lines = &self.docs[v.block].lines;
+                let mut row = v.paint(
+                    lines,
+                    self.selection,
+                    &self.hits,
+                    self.hits.get(self.active_hit).copied(),
+                    self.focus,
+                );
+                if let Some(icon) = row.spans.first_mut()
+                    && icon.content == "  ⠋ "
+                {
+                    icon.content = format!("  {spinner} ").into()
+                }
+                row
+            })
+            .collect()
     }
 }

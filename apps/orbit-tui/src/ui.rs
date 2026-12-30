@@ -16,14 +16,14 @@ fn clip(t: &str, w: usize) -> String {
 fn num(n: Option<u64>) -> String {
     n.map_or("—".into(), |v| v.to_string())
 }
-fn short(n: Option<u64>) -> String {
+pub fn short(n: Option<u64>) -> String {
     match n {
         Some(v) if v >= 1000 => format!("{:.1}k", v as f64 / 1000.),
         _ => num(n),
     }
 }
 fn cost(v: Option<f64>) -> String {
-    v.map_or("$—".into(), |v| format!("${v:.3}"))
+    v.map_or("N/A".into(), |v| format!("${v:.3}"))
 }
 fn pct(n: Option<u64>, d: Option<u64>) -> Option<u64> {
     Some((n? as f64 * 100. / d.filter(|v| *v > 0)? as f64).round() as u64)
@@ -34,7 +34,11 @@ fn status(a: &App, w: usize) -> Row {
     let mut r = Row::default();
     if w >= 58 {
         r.push_span(s(
-            format!("{}↓  {}↑  ", short(u.input), short(u.output)),
+            if w >= 76 {
+                format!("In {}  Out {}  Cost ", short(u.input), short(u.output))
+            } else {
+                format!("{}↓ {}↑ ", short(u.input), short(u.output))
+            },
             MUTED,
         ))
     }
@@ -43,10 +47,18 @@ fn status(a: &App, w: usize) -> Row {
         r.push_span(s(format!("  rejected {size}/{allowance}"), FAIL));
     } else {
         r.push_span(s(
-            format!("  ctx {}%", num(p)),
+            if let Some(v) = p
+                && w >= 90
+            {
+                let n = (v.min(100) as usize + 5) / 10;
+                format!("  ctx {}{} {v}%", "█".repeat(n), "░".repeat(10 - n))
+            } else {
+                format!("  ctx {}%", num(p))
+            },
             match p {
-                Some(90..) => FAIL,
-                Some(70..) => WARN,
+                Some(95..) => FAIL,
+                Some(80..) => BRAND,
+                Some(60..) => WARN,
                 _ => CYAN,
             },
         ));
@@ -361,7 +373,10 @@ fn permission(p: &Permission, workspace: &str, w: usize) -> Vec<Row> {
 fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
     let layout = a.edit.layout(w - 4);
     let count = layout.starts.len().min(6).min(h.saturating_sub(8).max(1));
-    let start = (layout.y + 1).saturating_sub(count);
+    let start = layout
+        .y
+        .saturating_sub(count / 2)
+        .min(layout.starts.len() - count);
     let mut rows = vec![line("─".repeat(w), if a.busy() { BORDER } else { PROMPT })];
     for i in start..start + count {
         let value = &a.edit.text[layout.starts[i]
@@ -377,7 +392,7 @@ fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
                 } else {
                     "What are we building today?"
                 },
-                MUTED,
+                SECOND,
             )
         } else {
             s(value.trim_end_matches('\n').replace('\t', "    "), TEXT)
@@ -393,37 +408,42 @@ fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
             .bg(SURFACE),
         )
     }
-    rows.push(rule(w));
-    rows.push(if !a.banner.is_empty() {
+    rows.push(if layout.starts.len() > count {
+        let label = format!(
+            " {}–{} / {} ",
+            start + 1,
+            start + count,
+            layout.starts.len()
+        );
+        pair(rule(w.saturating_sub(label.width())), line(label, MUTED), w)
+    } else {
+        rule(w)
+    });
+    rows.push(if let Some((msg, _)) = &a.flash {
+        line(msg, if msg.starts_with("✓") { OK } else { WARN }).bold()
+    } else if a.chat.selection.is_some() {
+        line("Ctrl+C / Alt+Y Copy · Esc Clear selection", SECOND)
+    } else if a.find.is_some() {
+        line("Enter Next · Shift+Enter Previous · Esc Close", SECOND)
+    } else if a.chat.focus.is_some() {
+        line(
+            "↑↓ Navigate · Space Toggle · Alt+Y Copy code · Esc Prompt",
+            SECOND,
+        )
+    } else if !a.banner.is_empty() {
         line(&a.banner, WARN)
     } else if a.busy() {
         line(
-            format!(
-                "Enter Queue ({}) · Shift+Tab Mode · Esc Interrupt",
-                a.queue.len()
-            ),
+            format!("Enter Queue ({}) · Esc Interrupt", a.queue.len()),
             MUTED,
         )
-    } else if w < 96 {
-        line(
-            "Enter Send · Ctrl+J New line · @ Files · / Commands · Esc Cancel",
-            MUTED,
-        )
+    } else if a.chat.mode == crate::conversation::Mode::Focus {
+        line("Enter Submit · ? Help", MUTED)
     } else {
-        let mut l = Row::default();
-        for (k, d) in [
-            ("Enter", "Submit"),
-            ("Alt+Enter", "New line"),
-            ("@", "Files"),
-            ("/", "Commands"),
-            ("!", "Shell"),
-            ("Shift+Tab", "Mode"),
-            ("Esc", "Cancel"),
-        ] {
-            l.push_span(s(format!("{k} "), SECOND));
-            l.push_span(s(format!("{d}  "), MUTED))
-        }
-        l
+        line(
+            "Enter Submit · Alt+Enter New line · @ Files · / Commands · ? Help",
+            SECOND,
+        )
     });
     (rows, layout.x + 3, layout.y - start + 1)
 }
@@ -480,7 +500,26 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         for (i, row) in rows.into_iter().enumerate() {
             paint(f, end + i, row)
         }
-        f.set_cursor_position(((x + 2) as u16, (cy + end) as u16));
+        if let Some(q) = &a.chat.query {
+            let info = format!(
+                " {}/{} ",
+                if a.chat.hits.is_empty() {
+                    0
+                } else {
+                    a.chat.active_hit + 1
+                },
+                a.chat.hits.len()
+            );
+            let label = clip(&format!("Find  {q}"), w.saturating_sub(info.width() + 1));
+            f.set_cursor_position(((label.width() + 2) as u16, end as u16));
+            paint(
+                f,
+                end,
+                pair(line(label, TEXT), line(info, CYAN), w).bg(SELECT),
+            );
+        } else if a.chat.focus.is_none() && a.preview.is_none() {
+            f.set_cursor_position(((x + 2) as u16, (cy + end) as u16));
+        }
         let n = a.menu.len().min(7).min(end.saturating_sub(y));
         a.menu_height = n;
         let start = (a.selected + 1).saturating_sub(n);
@@ -539,13 +578,42 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         }
     } else {
         match a.view {
+            View::Main if a.preview.is_some() => {
+                let p = a.preview.as_ref().unwrap();
+                let mut r = vec![line(
+                    "References · Enter Preview · Alt+Y Copy path · Esc Return",
+                    SECOND,
+                )];
+                if p.rows.is_empty() {
+                    for (i, (path, n)) in p
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .skip((p.index + 2).saturating_sub(room))
+                        .take(room.saturating_sub(1))
+                    {
+                        let row = line(format!("  {path}:{n}"), CYAN);
+                        r.push(if i == p.index { row.bg(SELECT) } else { row })
+                    }
+                } else {
+                    r.push(line(&p.choices[p.index].0, CYAN));
+                    r.extend(
+                        p.rows
+                            .iter()
+                            .skip(p.top)
+                            .take(room.saturating_sub(2))
+                            .cloned(),
+                    )
+                }
+                r
+            }
             View::Main if welcome => welcome_rows(a, w, room, time),
             View::Main => {
                 let height = room.saturating_sub(if a.busy() { 2 } else { 0 });
                 a.page = height.saturating_sub(2).max(1);
                 let mut r = a.chat.rows(w, height, spinner);
                 let scroll = &a.chat.scroll;
-                if scroll.offset < scroll.max_offset() && a.menu.is_empty() {
+                if scroll.offset < scroll.max_offset() && a.menu.is_empty() && a.find.is_none() {
                     // Use the existing prompt divider, never a conversation row.
                     let mut hint = line(
                         if scroll.unread {
@@ -555,7 +623,14 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                         },
                         CYAN,
                     );
-                    hint.push_span(s(" · Ctrl+End to follow ", MUTED));
+                    hint.push_span(s(
+                        format!(
+                            " · {} lines below · {}% read · Ctrl+End Latest ",
+                            scroll.max_offset() - scroll.offset,
+                            (scroll.offset + height) * 100 / scroll.content
+                        ),
+                        MUTED,
+                    ));
                     hint.push_span(s("─".repeat(w.saturating_sub(hint.width())), PROMPT));
                     paint(f, end, hint);
                 }
@@ -634,6 +709,18 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 "F6 or /mouse Toggle wheel scrolling and native selection",
                 "Ctrl+R Sessions · Ctrl+G Diff · @ Files · ! Shell · / Commands",
                 "Esc Back or interrupt · Ctrl+D / Ctrl+C Exit",
+                "Drag Select · Double click Word · Triple click Line · Esc Clear",
+                "Ctrl+C Copy selection · Alt+Y Selection, focused code, patch or response",
+                "Shift+Insert Paste · Ctrl+Shift+C/V Native terminal copy/paste",
+                "Ctrl+F or /find Search · Enter Next · Shift+Enter Previous · Esc Return",
+                "F2 Document · ↑↓ Sections/code · Space Toggle · Esc Prompt",
+                "F4 Toggle code line numbers · Click a code header to fold",
+                "←/→ Collapse/expand · Shift+←/→ All · Alt+→ Next heading",
+                "Alt+↑/↓ Previous/next user prompt · Alt+Home Response start",
+                "F3 Visible files · ↑↓ Choose · Enter Preview · Alt+Y Path · Esc Return",
+                "/copy [markdown | code [N] | selection | all | command | error | diff]",
+                "/view compact | normal | focus | verbose · /width auto | full | N",
+                "Shift+Tab Mode · Ctrl+R Resume · ? Help · /mouse Native selection",
             ]
             .into_iter()
             .map(|s| line(s, SECOND))
@@ -641,6 +728,16 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
             View::Diff => a.diff.rows(w, room),
         }
     };
+    if a.view == View::Diff
+        && !main
+        && let Some((text, _)) = &a.flash
+    {
+        paint(
+            f,
+            h - 1,
+            line(text, if text.starts_with("✓") { OK } else { WARN }).bold(),
+        );
+    }
     let scroll = match a.view {
         View::Stats => Some(&mut a.stats_scroll),
         View::Help => Some(&mut a.help_scroll),

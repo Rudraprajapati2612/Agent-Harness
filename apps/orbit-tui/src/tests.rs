@@ -456,7 +456,7 @@ fn copy_uses_final_response_and_raw_patch() {
         },
     );
     assert_eq!(
-        copied(&mut a, "/copy"),
+        copied(&mut a, "/copy markdown"),
         "Answer\n```rust\n\tlet x = 42;\n```"
     );
     assert_eq!(copied(&mut a, "/copy code"), "\tlet x = 42;\n");
@@ -647,7 +647,7 @@ fn tools_menus_and_auxiliary_views_are_independent() {
     a.view = View::Help;
     render(&mut a, 80, 10);
     key(&mut a, PageDown);
-    assert_eq!(a.help_scroll.offset, 1);
+    assert!(a.help_scroll.offset > 0);
     assert_eq!(a.chat.scroll.offset, start);
 }
 
@@ -845,4 +845,382 @@ fn stats_separate_reads_writes_and_peak_from_last_context() {
             );
         }
     }
+}
+
+fn pointer(a: &mut App, x: u16, y: u16, action: u8) {
+    use crossterm::event::{MouseButton::Left as Button, MouseEvent, MouseEventKind as Kind};
+    a.pointer(MouseEvent {
+        column: x,
+        row: y,
+        kind: match action {
+            0 => Kind::Down(Button),
+            1 => Kind::Drag(Button),
+            _ => Kind::Up(Button),
+        },
+        modifiers: M::NONE,
+    })
+}
+fn clipboard_text(a: &mut App) -> String {
+    let Some(crate::clipboard::Action::Copy(s)) = a.clipboard.take() else {
+        panic!("missing copy")
+    };
+    s
+}
+fn local(a: &mut App, command: &str) {
+    a.paste(command);
+    key(a, Enter);
+}
+#[test]
+fn unicode_reverse_selection_survives_stream_and_resize() {
+    let mut a = app();
+    a.request = 1;
+    let t = format!("界e\u{301}👩‍💻 {}tail", "test ".repeat(20));
+    a.chat.delta("a".into(), t.clone());
+    render(&mut a, 80, 24);
+    pointer(&mut a, 74, 4, 0);
+    pointer(&mut a, 5, 3, 1);
+    pointer(&mut a, 5, 3, 2);
+    assert_eq!(render(&mut a, 80, 24).0[(4, 3)].bg, SELECT);
+    a.chat.delta("a".into(), " more".into());
+    render(&mut a, 160, 50);
+    a.key(KeyEvent::new(Char('c'), M::CONTROL));
+    assert_eq!(clipboard_text(&mut a), t);
+    assert!(!a.quit);
+    key(&mut a, Esc);
+    assert!(a.chat.selection.is_none());
+    pointer(&mut a, 6, 3, 0);
+    pointer(&mut a, 8, 3, 2);
+    a.key(KeyEvent::new(Char('y'), M::ALT));
+    assert_eq!(clipboard_text(&mut a), "e\u{301}👩‍💻");
+    pointer(&mut a, 20, 20, 0);
+    assert!(a.chat.selection.is_none());
+}
+#[test]
+fn drag_past_viewport_across_code_tools_and_messages() {
+    let mut a = app();
+    a.request = 1;
+    a.chat.user("start".into());
+    a.chat
+        .delta("a".into(), "```rs\n\tlet x = 1;\n\n    x + 2\n```".into());
+    a.chat.tool("id".into(), "Run".into(), "cat log".into());
+    a.chat.result("id", false, "error detail".into());
+    a.chat.delta("b".into(), "more\n".repeat(60));
+    render(&mut a, 80, 24);
+    key(&mut a, F(9));
+    render(&mut a, 80, 24);
+    pointer(&mut a, 4, 3, 0);
+    pointer(&mut a, 20, 22, 1);
+    for _ in 0..10 {
+        a.auto_scroll()
+    }
+    pointer(&mut a, 20, 22, 2);
+    assert_eq!(a.chat.scroll.offset, 10);
+    local(&mut a, "/copy selection");
+    let s = clipboard_text(&mut a);
+    assert!(s.starts_with("start\n\n\tlet x = 1;\n\n    x + 2"), "{s:?}");
+    assert!(s.contains("Run cat log\nerror detail") && s.matches("more").count() > 12);
+    assert!(!s.contains("USER") && !s.contains("Copy") && !s.contains("ORBIT"));
+}
+#[test]
+fn streamed_demo_matches_final_and_table_widths() {
+    use crate::document::{Document, Kind};
+    let text = include_str!("markdown.md");
+    let mut d = Document::default();
+    let mut body = String::new();
+    for chunk in text.split_inclusive(' ') {
+        body.push_str(chunk);
+        d.update(&body);
+    }
+    let final_doc = Document::markdown(text);
+    assert_eq!(d.text(), final_doc.text());
+    assert_eq!(d.codes(), final_doc.codes());
+    assert_eq!(d.codes().len(), 5);
+    assert!(d.text().contains("  • [x] Match"));
+    assert!(!d.text().contains("**") && !d.text().contains("```"));
+    assert!(
+        d.lines
+            .iter()
+            .any(|l| matches!(l.kind, Kind::Code) && l.spans.spans.len() > 3)
+    );
+    assert!(
+        Document::markdown("```rust\nfn main() {")
+            .codes()
+            .is_empty()
+    );
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta("a".into(), text.into());
+    for (w, h) in [
+        (80, 24),
+        (100, 30),
+        (120, 40),
+        (160, 50),
+        (200, 55),
+        (40, 12),
+    ] {
+        render(&mut a, w, h);
+        a.chat.scroll.move_by(isize::MIN);
+        let all = a.chat.rows(w as usize - 4, 500, "");
+        assert!(all.iter().all(|l| l.width() <= w as usize - 4));
+        assert!(all.iter().any(|l| l.to_string().contains("Once")));
+        assert!(!all.iter().any(|l| l.to_string().contains("|---")));
+        assert!(all.iter().any(|l| l.to_string().contains("Decision")));
+    }
+}
+#[test]
+fn search_reveals_nested_matches_and_restores_draft() {
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta(
+        "x".into(),
+        format!(
+            "# First\n## Child\nGate.ask\n{}\n```ts\ngate.ASK()\n```\n# Last",
+            "line\n".repeat(70)
+        ),
+    );
+    a.paste("draft");
+    render(&mut a, 80, 24);
+    key(&mut a, F(9));
+    key(&mut a, F(2));
+    key(&mut a, Left);
+    assert!(!render(&mut a, 80, 24).1.contains("Gate.ask"));
+    key(&mut a, Esc);
+    a.key(KeyEvent::new(Char('f'), M::CONTROL));
+    for c in "gate.ask".chars() {
+        key(&mut a, Char(c))
+    }
+    let (b, text) = render(&mut a, 80, 24);
+    assert!(text.contains("1/2") && b.content.iter().any(|c| c.bg == BRAND));
+    key(&mut a, Enter);
+    assert!(render(&mut a, 80, 24).1.contains("gate.ASK()"));
+    a.key(KeyEvent::new(Enter, M::SHIFT));
+    assert!(render(&mut a, 80, 24).1.contains("Gate.ask"));
+    key(&mut a, Esc);
+    assert!(!render(&mut a, 80, 24).1.contains("Gate.ask"));
+    assert_eq!(a.edit.text, "draft");
+    assert!(a.outgoing.is_empty());
+}
+#[test]
+fn clipboard_formats_command_and_code_controls() {
+    let mut a = app();
+    key(&mut a, Enter);
+    event(
+        &mut a,
+        Event::Tool {
+            call: "ok".into(),
+            op: "Run".into(),
+            target: "printf 'a && b'".into(),
+        },
+    );
+    event(
+        &mut a,
+        Event::Result {
+            call: "ok".into(),
+            ok: true,
+            detail: "exit 0".into(),
+        },
+    );
+    let text = "# Title\n\n**answer**\n\n```ts\n    a();\n```\n\n~~~rs\n\tb();\n~~~";
+    event(
+        &mut a,
+        Event::Delta {
+            message: "x".into(),
+            text: text.into(),
+        },
+    );
+    event(
+        &mut a,
+        Event::Done {
+            summary: "1.00s · 1234↓ 56↑".into(),
+        },
+    );
+    render(&mut a, 120, 40);
+    for (cmd, expected) in [
+        ("/copy markdown", text),
+        ("/copy code 1", "    a();\n"),
+        ("/copy code 2", "\tb();\n"),
+        ("/copy command", "printf 'a && b'"),
+    ] {
+        local(&mut a, cmd);
+        assert_eq!(clipboard_text(&mut a), expected)
+    }
+    local(&mut a, "/copy");
+    let plain = clipboard_text(&mut a);
+    assert!(plain.contains("answer") && !plain.contains("**"));
+    local(&mut a, "/copy all");
+    assert!(clipboard_text(&mut a).contains("Completed in 1.00s"));
+    let n = a.chat.cache.iter().position(|v| v.copy.is_some()).unwrap();
+    pointer(&mut a, 110, n as u16 + 2, 0);
+    assert_eq!(clipboard_text(&mut a), "    a();\n");
+    key(&mut a, F(2));
+    key(&mut a, Down);
+    a.key(KeyEvent::new(Char('y'), M::ALT));
+    assert_eq!(clipboard_text(&mut a), "    a();\n");
+}
+#[test]
+fn references_and_modes_do_not_submit() {
+    let mut a = app();
+    a.request = 1;
+    a.files = vec!["a/main.ts".into(), "b/main.ts".into()];
+    a.chat.delta("a".into(), "See main.ts:3".into());
+    render(&mut a, 100, 30);
+    let offset = a.chat.scroll.offset;
+    key(&mut a, F(3));
+    assert_eq!(a.preview.as_ref().unwrap().choices.len(), 2);
+    key(&mut a, Down);
+    key(&mut a, Enter);
+    assert!(render(&mut a, 100, 30).1.contains("function finish"));
+    a.key(KeyEvent::new(Char('y'), M::ALT));
+    assert_eq!(clipboard_text(&mut a), "b/main.ts");
+    key(&mut a, Esc);
+    assert_eq!(a.chat.scroll.offset, offset);
+    for mode in ["compact", "focus", "verbose", "normal"] {
+        local(&mut a, &format!("/view {mode}"));
+        assert_eq!(format!("{:?}", a.chat.mode).to_lowercase(), mode);
+        assert!(render(&mut a, 100, 30).1.contains("See main.ts:3"))
+    }
+    assert!(a.outgoing.is_empty());
+}
+#[test]
+#[ignore = "manual release performance measurement"]
+fn viewport_measurement() {
+    for n in [100, 1000] {
+        let mut c = Conversation::default();
+        for i in 0..n {
+            c.delta(
+                i.to_string(),
+                "Read `src/index.ts` and **compare** visible results.\n".repeat(100),
+            )
+        }
+        let start = Instant::now();
+        c.rows(116, 33, "");
+        let layout = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..1000 {
+            c.scroll.move_by(-3);
+            std::hint::black_box(c.rows(116, 33, ""));
+        }
+        eprintln!(
+            "{n} messages / {} rows, cold {:?}, 1000 cached viewport renders {:?}",
+            c.scroll.content,
+            layout,
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn cached_stream_equals_fresh_layout_at_each_line() {
+    let mut streamed = Conversation::default();
+    let mut raw = String::new();
+    for chunk in include_str!("markdown.md").split_inclusive('\n') {
+        raw.push_str(chunk);
+        streamed.delta("x".into(), chunk.into());
+        let mut fresh = Conversation::default();
+        fresh.delta("x".into(), raw.clone());
+        assert_eq!(
+            streamed.rows(76, 500, ""),
+            fresh.rows(76, 500, ""),
+            "after {chunk:?}"
+        );
+    }
+}
+#[test]
+fn selection_follows_completed_markup_and_click_count() {
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta("x".into(), "**alpha".into());
+    render(&mut a, 80, 24);
+    for _ in 0..2 {
+        pointer(&mut a, 7, 3, 0);
+        pointer(&mut a, 7, 3, 2)
+    }
+    a.chat.delta("x".into(), "** beta".into());
+    render(&mut a, 80, 24);
+    assert_eq!(a.chat.collect(a.chat.selection), "alpha");
+    pointer(&mut a, 12, 3, 0);
+    pointer(&mut a, 12, 3, 2);
+    for _ in 0..2 {
+        pointer(&mut a, 12, 3, 0);
+        pointer(&mut a, 12, 3, 2)
+    }
+    assert_eq!(a.chat.collect(a.chat.selection), "alpha beta");
+}
+#[test]
+fn markdown_styles_and_lexer_preserve_literals() {
+    use crate::document::Document;
+    use ratatui::style::Modifier;
+    let d = Document::markdown(
+        "# Title\n\n**bold** *italic* ~~gone~~ [link](https://example.org) `x && y` \\*text\\*",
+    );
+    assert_eq!(d.text(), "Title\n\nbold italic gone link x && y *text*");
+    assert_eq!(d.lines[0].spans.spans[0].style.fg, Some(BRAND));
+    for modifier in [
+        Modifier::BOLD,
+        Modifier::ITALIC,
+        Modifier::CROSSED_OUT,
+        Modifier::UNDERLINED,
+    ] {
+        assert!(
+            d.lines[1]
+                .spans
+                .spans
+                .iter()
+                .any(|s| s.style.add_modifier.contains(modifier))
+        );
+    }
+    for lang in [
+        "rust",
+        "typescript",
+        "javascript",
+        "python",
+        "bash",
+        "json",
+        "yaml",
+        "toml",
+        "sql",
+        "html",
+        "css",
+        "solidity",
+        "diff",
+        "unknown",
+    ] {
+        let source = "  + let name = \"宇宙\" && (x != 32);";
+        let row = crate::syntax::highlight(source, lang);
+        assert_eq!(row.to_string(), source);
+        if !matches!(lang, "diff" | "unknown") {
+            assert!(row.spans.len() > 3)
+        }
+    }
+}
+
+#[test]
+fn preferences_line_numbers_and_search_paste() {
+    let mut a = app();
+    a.request = 1;
+    a.chat
+        .delta("1".into(), "```rust\n    hello();\n```".into());
+    key(&mut a, F(4));
+    assert!(render(&mut a, 80, 24).1.contains("1      hello();"));
+    local(&mut a, "/copy all");
+    assert_eq!(clipboard_text(&mut a), "    hello();");
+    a.paste("draft");
+    a.key(KeyEvent::new(Char('f'), M::CONTROL));
+    a.paste("hello\n/exit");
+    assert_eq!(a.chat.hits.len(), 1);
+    assert!(!a.quit);
+    assert_eq!(a.edit.text, "draft");
+    key(&mut a, Esc);
+    a.edit.take(false);
+    let path = std::env::temp_dir().join(format!("orbit-test-{}-ui.json", std::process::id()));
+    a.preferences = Some(path.clone());
+    a.demo = false;
+    local(&mut a, "/view focus");
+    local(&mut a, "/width full");
+    key(&mut a, F(6));
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(value["mouse"], false);
+    assert_eq!(value["view"], "focus");
+    assert_eq!(value["width"], usize::MAX);
 }

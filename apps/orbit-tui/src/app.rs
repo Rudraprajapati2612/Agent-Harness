@@ -1,5 +1,6 @@
 use crate::clipboard::{Action, Copies};
 use crate::{conversation::Conversation, diff::Diff, editor::Editor, protocol::*, theme::*};
+use crate::{interaction::*, layout::Selection};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M, MouseEventKind};
 use std::{
     collections::VecDeque,
@@ -34,7 +35,7 @@ pub struct Permission {
     pub visible: Option<Instant>,
     pub sent: bool,
 }
-pub const COMMANDS: [(&str, &str); 14] = [
+pub const COMMANDS: [(&str, &str); 28] = [
     ("/help", "Keyboard shortcuts"),
     ("/model", "Show selected model"),
     ("/mode", "Change execution mode"),
@@ -46,8 +47,22 @@ pub const COMMANDS: [(&str, &str); 14] = [
     ("/diff", "Review file changes"),
     ("/resume", "Resume previous session"),
     ("/clear", "Clear visible conversation"),
-    ("/copy", "Copy response · error · code · diff"),
+    ("/copy", "Latest response as plain text"),
+    ("/copy markdown", "Original Markdown including tables"),
+    ("/copy code", "Last complete code block"),
+    ("/copy code 2", "Numbered block · change 2 to any index"),
+    ("/copy error", "Last error"),
+    ("/copy command", "Last executed shell command"),
+    ("/copy diff", "Current unified patch"),
+    ("/copy selection", "Selected text"),
+    ("/copy all", "Visible transcript"),
+    ("/find", "Search conversation · Ctrl+F"),
+    ("/view compact", "Reduce spacing and tool detail"),
+    ("/view normal", "Balanced reading width"),
+    ("/view focus", "Narrow prose and minimal hints"),
+    ("/view verbose", "Expand tool details"),
     ("/mouse", "Toggle mouse capture · F6"),
+    ("/width auto", "Prose width · auto, full or columns"),
     ("/exit", "Exit Orbit"),
 ];
 
@@ -80,6 +95,14 @@ impl Default for Mouse {
 
 #[derive(Default)]
 pub struct App {
+    pub flash: Option<(String, Instant)>,
+    pub drag_edge: Option<(isize, usize)>,
+    pub drag: Option<Selection>,
+    pub click: Option<(Instant, Selection, u8)>,
+    pub find: Option<Find>,
+    pub preview: Option<Preview>,
+    pub preferences: Option<std::path::PathBuf>,
+    pub baseline: Usage,
     pub mouse: Mouse,
     pub hide_scrollbar: bool,
     pub stats_scroll: ViewScroll,
@@ -146,6 +169,7 @@ impl App {
             self.queue.push_back(text);
             return;
         }
+        self.baseline = self.usage.clone();
         self.copies.start(&text);
         self.request += 1;
         self.started = Some(Instant::now());
@@ -182,7 +206,11 @@ impl App {
             }
             Event::History { messages } => {
                 self.copies = Copies::default();
-                self.chat = Conversation::default();
+                self.chat.reset();
+                self.find = None;
+                self.preview = None;
+                self.drag = None;
+                self.click = None;
                 self.started = Some(Instant::now());
                 for (i, m) in messages.into_iter().enumerate() {
                     if m.user {
@@ -200,14 +228,16 @@ impl App {
             Event::Diff { files } => self.diff.load(files),
             Event::Delta { message, text } => {
                 self.copies.delta(&message, &text);
-                self.chat.delta(message, text)
+                self.chat.append(message, text, self.copies.shell)
             }
             Event::Tool { call, op, target } => self.chat.tool(call, op, target),
             Event::Result { call, ok, detail } => {
                 if !ok {
-                    self.copies.error = clean(&detail)
+                    self.copies.error = plain(&detail)
                 }
-                self.chat.result(&call, ok, detail)
+                if let Some(cmd) = self.chat.result(&call, ok, detail) {
+                    self.copies.command = cmd
+                }
             }
             Event::Permission {
                 permission,
@@ -219,6 +249,8 @@ impl App {
                     self.cancel();
                     return;
                 }
+                self.drag = None;
+                self.drag_edge = None;
                 self.permission_scroll = ViewScroll::default();
                 self.permission = Some(Permission {
                     token: permission,
@@ -242,7 +274,7 @@ impl App {
                 }
             }
             Event::Error { text } if p.id.is_none() => {
-                self.copies.error = clean(&text);
+                self.copies.error = plain(&text);
                 self.banner = clean(&text)
             }
             end => {
@@ -251,15 +283,26 @@ impl App {
                 match end {
                     Event::Done { summary } => {
                         self.copies.finish();
-                        self.chat.notice(summary, SECOND)
+                        self.completion(&summary)
                     }
                     Event::Cancelled => {
                         self.chat.notice("Cancelled".into(), WARN);
                         self.queue.clear()
                     }
                     Event::Error { text } => {
-                        self.copies.error = clean(&text);
-                        self.chat.notice(text, FAIL);
+                        self.copies.error = plain(&text);
+                        let state = if text.contains("max_tokens") {
+                            "Output limit reached"
+                        } else if text.contains("context_budget") {
+                            "Context limit reached"
+                        } else if text.contains("AI Credits") {
+                            "Provider error"
+                        } else if text.contains("Agent stopped") {
+                            "Incomplete response"
+                        } else {
+                            "Failed"
+                        };
+                        self.chat.notice(format!("{state} · {text}"), FAIL);
                         self.queue.clear()
                     }
                     _ => unreachable!(),
@@ -283,7 +326,10 @@ impl App {
         self.selected = 0;
         self.mention = None;
         let prefix = &self.edit.text[..self.edit.pos];
-        if prefix.starts_with('/') && !prefix.contains(char::is_whitespace) {
+        if prefix.starts_with('/')
+            && !prefix.contains('\n')
+            && self.edit.pos == self.edit.text.len()
+        {
             self.menu = COMMANDS
                 .iter()
                 .filter(|(name, _)| name.starts_with(prefix))
@@ -311,18 +357,62 @@ impl App {
     fn command(&mut self, name: &str) {
         self.menu.clear();
         match name {
-            "/copy" | "/copy error" | "/copy code" | "/copy diff" => {
+            "/find" => self.begin_find(),
+            "/view compact" | "/view normal" | "/view focus" | "/view verbose" => {
+                use crate::conversation::Mode;
+                let mode = match name {
+                    "/view focus" => Mode::Focus,
+                    "/view compact" => Mode::Compact,
+                    "/view verbose" => Mode::Verbose,
+                    _ => Mode::Normal,
+                };
+                self.chat.configure(mode, self.chat.prose);
+                self.notify(&format!("View · {}", &name[6..]));
+                self.save_preferences()
+            }
+            _ if name.starts_with("/width ") => {
+                let width = match &name[7..] {
+                    "auto" => 0,
+                    "full" => usize::MAX,
+                    v => match v.parse::<usize>() {
+                        Ok(n @ 24..=1000) => n,
+                        _ => {
+                            self.notify("Use /width auto, full or 24–1000");
+                            return;
+                        }
+                    },
+                };
+                self.chat.configure(self.chat.mode, width);
+                self.save_preferences()
+            }
+            "/copy" | "/copy markdown" | "/copy error" | "/copy code" | "/copy command"
+            | "/copy selection" | "/copy all" | "/copy diff" => {
                 let text = match name {
+                    "/copy markdown" => self.copies.markdown.clone(),
+                    "/copy selection" => self
+                        .chat
+                        .selection
+                        .map(|s| self.chat.collect(Some(s)))
+                        .unwrap_or_default(),
+                    "/copy all" => self.chat.collect(None),
+                    "/copy command" => self.copies.command.clone(),
                     "/copy error" => self.copies.error.clone(),
                     "/copy code" => self.copies.code.clone(),
                     "/copy diff" => self.diff.current_patch(),
                     _ => self.copies.response.clone(),
                 };
-                if text.is_empty() {
-                    self.banner = "Nothing to copy yet".into()
-                } else {
-                    self.clipboard = Some(Action::Copy(text))
-                }
+                self.copy_text(text)
+            }
+            _ if name.starts_with("/copy code ") => {
+                let code = name[11..]
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| self.copies.codes.get(i))
+                    .cloned()
+                    .unwrap_or_default();
+                self.copy_text(code)
             }
             "/mouse" => self.toggle_mouse(),
             "/help" => self.view = View::Help,
@@ -330,7 +420,11 @@ impl App {
             "/stats" | "/cost" | "/context" => self.view = View::Stats,
             "/memory" => self.view = View::Memory,
             "/resume" if !self.busy() => self.view = View::History,
-            "/clear" if !self.busy() => self.chat = Conversation::default(),
+            "/clear" if !self.busy() => {
+                self.chat.reset();
+                self.drag = None;
+                self.click = None
+            }
             "/clear" | "/resume" => self.banner = "Wait for the current request to finish.".into(),
             "/model" => self.banner = format!("{} · Model switching unavailable", self.model),
             "/mode" if self.busy() => {
@@ -347,12 +441,25 @@ impl App {
     }
     pub fn paste(&mut self, text: &str) {
         if self.permission.is_none() && self.view == View::Main {
+            if self.find.is_some() {
+                let mut query = self.chat.query.clone().unwrap_or_default();
+                query.push_str(plain(text).lines().next().unwrap_or(""));
+                self.chat.search(query);
+                return;
+            }
+            if self.preview.is_some() || self.chat.focus.is_some() {
+                return;
+            }
             self.edit.insert(text);
             self.filter()
         }
     }
     fn toggle_mouse(&mut self) {
         self.mouse.capture = !self.mouse.capture;
+        self.drag = None;
+        self.drag_edge = None;
+        self.chat.selection = None;
+        self.save_preferences();
         self.banner = if self.mouse.capture {
             "Mouse · application scrolling · F6 for native selection"
         } else {
@@ -404,6 +511,9 @@ impl App {
     pub fn key(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(M::CONTROL);
         if ctrl && k.modifiers.contains(M::SHIFT) {
+            return;
+        }
+        if self.permission.is_none() && self.local_key(k) {
             return;
         }
         if k.modifiers == M::CONTROL && matches!(k.code, Char('c' | 'd')) {
@@ -566,6 +676,7 @@ impl App {
         }
         match k.code {
             Insert if k.modifiers == M::SHIFT => self.clipboard = Some(Action::Paste),
+            Char('?') if self.edit.text.is_empty() => self.command("/help"),
             Char('r') if ctrl => self.command("/resume"),
             Char('g') if ctrl => self.command("/diff"),
             BackTab => self.command("/mode"),

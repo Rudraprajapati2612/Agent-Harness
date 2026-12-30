@@ -6,8 +6,12 @@ mod clipboard;
 mod conversation;
 mod demo;
 mod diff;
+mod document;
 mod editor;
+mod interaction;
+mod layout;
 mod protocol;
+mod syntax;
 mod theme;
 mod ui;
 use app::*;
@@ -23,12 +27,15 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-fn enable_wheel() -> io::Result<()> {
-    // Only request button/wheel reports and SGR coordinates. Crossterm's
+fn enable_mouse() -> io::Result<()> {
+    // Request button, drag and wheel reports and SGR coordinates. Crossterm's
     // full capture also requests every pointer movement, including hover.
     #[cfg(unix)]
     {
-        execute!(stdout(), crossterm::style::Print("\x1b[?1000h\x1b[?1006h"))
+        execute!(
+            stdout(),
+            crossterm::style::Print("\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+        )
     }
     #[cfg(not(unix))]
     {
@@ -63,6 +70,7 @@ async fn terminate() {
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let mut a = App::default();
+    a.load_preferences();
     let mut animate = true;
     let mut empty = false;
     let args: Vec<_> = env::args().skip(1).collect();
@@ -79,6 +87,7 @@ async fn main() -> io::Result<()> {
         _ => {}
     }
     let mut long = false;
+    let mut markdown = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -97,9 +106,13 @@ async fn main() -> io::Result<()> {
                         )
                     })?;
             }
-            "--scenario" if args.next().as_deref() == Some("long-conversation") => {
+            "--scenario" => {
                 a.demo = true;
-                long = true;
+                match args.next().as_deref() {
+                    Some("markdown") => markdown = true,
+                    Some("long-conversation") => long = true,
+                    _ => return Err(io::Error::other("Expected markdown or long-conversation")),
+                }
             }
             "--demo" => a.demo = true,
             "--no-animations" => animate = false,
@@ -113,7 +126,7 @@ async fn main() -> io::Result<()> {
             }
             _ => {
                 println!(
-                    "orbit [--demo | --demo-empty] [--no-animations] [--mouse | --no-mouse] [--scroll-rows N] [--no-scrollbar] [--version]\norbit --demo --scenario long-conversation\norbit auth login|status|logout\norbit doctor"
+                    "orbit [--demo | --demo-empty] [--no-animations] [--mouse | --no-mouse] [--scroll-rows N] [--no-scrollbar] [--version]\norbit --demo --scenario markdown|long-conversation\norbit auth login|status|logout\norbit doctor"
                 );
                 return Ok(());
             }
@@ -126,7 +139,10 @@ async fn main() -> io::Result<()> {
     let demo = a.demo;
     let worker = if demo {
         demo::initialize(&mut a, empty);
-        if long {
+        if markdown {
+            a.paste(demo::MARKDOWN);
+            a.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        } else if long {
             demo::long_conversation(&mut a);
         }
         tokio::spawn(async move {
@@ -172,19 +188,14 @@ async fn main() -> io::Result<()> {
     execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
     let mut mouse = a.mouse.capture;
     if mouse {
-        enable_wheel()?;
+        enable_mouse()?;
     }
+    let links = env::var("ORBIT_OSC8").as_deref() == Ok("1");
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     // Crossterm 0.28 keeps the first pending poll's waker until input arrives.
     // Use poll! for both buffered reads below. now_or_never registers a no-op
     // waker and can leave an idle UI asleep on the next key or wheel event.
-    let mut keys = EventStream::new()
-        .filter(|event| {
-            let ignore = matches!(event,Ok(Event::Mouse(mouse))
-            if !matches!(mouse.kind,MouseEventKind::ScrollUp|MouseEventKind::ScrollDown));
-            std::future::ready(!ignore)
-        })
-        .peekable();
+    let mut keys = EventStream::new().peekable();
     let start = Instant::now();
     let mut indexed = false;
     let mut git = false;
@@ -199,7 +210,7 @@ async fn main() -> io::Result<()> {
             while let Ready(Some(Ok(event))) = futures_util::poll!(keys.next()) {
                 match event {
                     Event::Key(k) if k.kind != KeyEventKind::Release => a.key(k),
-                    Event::Mouse(m) => a.wheel(m.kind),
+                    Event::Mouse(m) => a.pointer(m),
                     _ => {}
                 }
             }
@@ -207,7 +218,7 @@ async fn main() -> io::Result<()> {
         if mouse != a.mouse.capture {
             mouse = a.mouse.capture;
             if mouse {
-                enable_wheel()?;
+                enable_mouse()?;
             } else {
                 execute!(stdout(), DisableMouseCapture)?;
             }
@@ -225,7 +236,14 @@ async fn main() -> io::Result<()> {
                 a.banner = "Clipboard busy".into()
             }
         }
-        terminal.draw(|f| {
+        if a.flash
+            .as_ref()
+            .is_some_and(|(_, until)| Instant::now() >= *until)
+        {
+            a.flash = None
+        }
+        let deadline = a.flash.as_ref().map(|(_, t)| *t);
+        let frame = terminal.draw(|f| {
             ui::draw(
                 f,
                 &mut a,
@@ -239,13 +257,50 @@ async fn main() -> io::Result<()> {
                 theme::fallback(f.buffer_mut(), mono)
             }
         })?;
+        // Keep OSC sequences out of Ratatui's cell width calculations.
+        // Repaint only the verified preview title, with an explicit end.
+        if links
+            && a.permission.is_none()
+            && let Some(p) = &a.preview
+            && let Some(uri) = &p.link
+            && frame.area.height >= 12
+            && frame.area.width >= 36
+        {
+            use crossterm::{
+                cursor::{RestorePosition, SavePosition},
+                style::Print,
+            };
+            use unicode_width::UnicodeWidthStr;
+            let end =
+                (frame.area.width - 2).min(2 + p.choices[p.index].0.width().min(65530) as u16);
+            let mut col = 2;
+            let cells = (2..end).filter_map(|x| {
+                let cell = &frame.buffer[(x, 3)];
+                if x < col {
+                    return None;
+                }
+                col = x + cell.symbol().width() as u16;
+                Some((x, 3, cell))
+            });
+            let mut backend = CrosstermBackend::new(stdout());
+            execute!(
+                stdout(),
+                SavePosition,
+                Print(format!("\x1b]8;;{uri}\x1b\\"))
+            )?;
+            let result = backend.draw(cells);
+            execute!(stdout(), Print("\x1b]8;;\x1b\\"), RestorePosition)?;
+            result?;
+        }
         let active =
             a.view == View::Main && a.permission.is_none() && (a.busy() || animate && a.welcome());
         tokio::select! {
             _ = &mut signal => break,
+            _=tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now).into()),if deadline.is_some()=>a.flash=None,
+            _=tokio::time::sleep(Duration::from_millis(55)),if a.drag_edge.is_some()=>a.auto_scroll(),
             Some(result)=clipboard.join_next(),if !clipboard.is_empty()=>match result{
                 Ok(clipboard::Outcome::Text(text))=>a.paste(&text),
-                Ok(clipboard::Outcome::Banner(msg))=>a.banner=msg.into(),
+                Ok(clipboard::Outcome::Banner(msg))=>a.notify(msg),
                 Err(_)=>a.banner="Clipboard unavailable".into(),
             },
             _ = tokio::time::sleep(Duration::from_millis(if animate {90} else {1000})), if active => {},
@@ -283,15 +338,15 @@ async fn main() -> io::Result<()> {
                 Some(Ok(Event::Key(k))) if k.kind != KeyEventKind::Release => a.key(k),
                 Some(Ok(Event::Paste(t))) => a.paste(&t),
                 Some(Ok(Event::Mouse(m))) => {
-                    a.wheel(m.kind);
+                    a.pointer(m);
                     // Combine only consecutive wheel reports, yielding to the
                     // worker after a bounded burst without consuming other input.
                     for _ in 1..32 {
                         let next = futures_util::poll!(std::pin::Pin::new(&mut keys).peek());
-                        if !matches!(next, Ready(Some(Ok(Event::Mouse(_))))) {
+                        if !matches!(next, Ready(Some(Ok(Event::Mouse(MouseEvent{kind:MouseEventKind::ScrollUp|MouseEventKind::ScrollDown,..}))))) {
                             break;
                         }
-                        if let Some(Ok(Event::Mouse(m))) = keys.next().await { a.wheel(m.kind); }
+                        if let Some(Ok(Event::Mouse(m))) = keys.next().await { a.pointer(m); }
                     }
                 }
                 None | Some(Err(_)) => break,

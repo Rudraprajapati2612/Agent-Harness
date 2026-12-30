@@ -36,7 +36,7 @@ The harness checks these sources in order on each model prompt.
 
 Use an AI Credits credential for `https://api.aicredits.in`. The adapter does not forward an unrelated `ANTHROPIC_AUTH_TOKEN`. Orbit uses `anthropic/claude-haiku-5-5` with Anthropic Messages streaming. If the key is missing, log in from another terminal and retry the prompt in the running session. To replace an exported override, unset it and restart Orbit. The child inherits the launch directory with Bun's automatic dotenv and workspace bunfig loading disabled. Only allowlisted global credentials and the web switch are loaded. Set write and shell permissions explicitly in the environment.
 
-Use `--no-animations` for static art and spinner, or set `NO_COLOR=1` to disable colours. Orbit uses the alternate screen and bracketed paste. Mouse capture defaults to on. Start with `--no-mouse` for native selection. Ctrl+D or Ctrl+C exits.
+Use `--no-animations` for static art and spinner, or set `NO_COLOR=1` to disable colours. Orbit uses the alternate screen and bracketed paste. Mouse capture defaults to on. Start with `--no-mouse` for native selection. Ctrl+D exits. Ctrl+C copies an active selection and exits if there is none.
 
 ## Launch from another project
 
@@ -95,18 +95,37 @@ Orbit scrolls its own wrapped conversation history in the alternate screen. Whee
 
 Scrolling up pauses following while output continues. The prompt divider shows **New output** when more arrives. Scroll to the bottom, press Ctrl+End or F10, or submit a prompt to follow again. Menus, file and session lists, permission details and other views receive navigation while open. For long permission requests, page through the details to the end before confirming.
 
+## Reading responses
+
+Use `/view normal` for adaptive prose width, `/view compact` for less spacing and folded routine tools, `/view focus` for narrower prose and fewer hints, or `/view verbose` for expanded tools and additional available usage details. Set `/width 100`, `/width full` or `/width auto`. Code, tables and tool output use the available space. Mouse mode, view and width are saved under `$XDG_CONFIG_HOME/orbit/ui.json` (default `~/.config/orbit/ui.json`). Demo changes are temporary.
+
+Press **Ctrl+F** or enter `/find` to search locally. Search temporarily opens folded content. Enter and Shift+Enter cycle through matches. Esc restores the previous view. Search leaves the draft alone.
+
+Press **F2** to move between headings and code blocks with the arrow keys. Space toggles a fold. Left closes it and Right opens it. Hold Shift with Left or Right to apply to all. Click a disclosure triangle for a single fold. Esc returns to the draft.
+
+Press **F3** to list references in the viewport that match the workspace index. Choose with Up/Down and press Enter to preview a file at the cited line. Alt+Y copies the selected path. Esc returns. Previews require an indexed text file inside the workspace and have a 1 MiB limit. Hidden paths, keys and paths resolving outside the workspace are blocked. Set `ORBIT_OSC8=1` to add a terminal file link to the title of a verified preview. Orbit never opens links automatically.
+
 ## Copy and paste
+
+Drag across the conversation, then press **Ctrl+C** or **Alt+Y**. Double-click selects a word, triple-click a logical line. Drag past the conversation edge to scroll. Esc clears the selection first. Visual wraps, code headers, gutters, line numbers and table padding are excluded. Click **Copy** in a completed code header or use Alt+Y on a code block focused with F2. Alt+Y also copies the active patch in the diff viewer, or the latest plain response from the prompt.
 
 Press **F6** or enter **`/mouse`** to switch modes and see the resulting mode in the hints line. In native mode drag to select visible text anywhere, then use your terminal’s copy shortcut (usually Ctrl+Shift+C). Use Ctrl+Shift+V or Shift+Insert for native paste. Bracketed paste inserts a single edit, normalizes line endings, preserves tabs and Unicode, and never confirms a permission. Use a terminal that supports bracketed paste for multiline input. In application mode (the default, also `--mouse`), hold Shift while dragging if your emulator supports overriding mouse capture. Keyboard scrolling and bracketed paste work in both modes.
 
 | Command | Copied text |
 | --- | --- |
-| `/copy` | Last completed assistant answer, without screen wrapping |
+| `/copy` | Last completed assistant answer as plain text including folded sections |
+| `/copy markdown` | Original Markdown including fences and source tables, with terminal controls stripped |
+| `/copy selection` | Current application selection |
+| `/copy all` | Visible transcript across scroll history, excluding folded content |
+| `/copy command` | Last executed Run command as reported by the harness |
+| `/copy code 2` | Second complete block in the latest answer, numbered from 1 |
 | `/copy error` | Latest execution or connection error |
 | `/copy code` | Latest complete fenced block without the fences |
 | `/copy diff` | Selected file’s full patch, including folded lines. Leave the diff with Esc first. |
 
-Orbit uses wl-clipboard on Wayland, xclip or xsel on X11, and pbcopy/pbpaste on macOS. If the terminal sends Shift+Insert as a key, Orbit uses the corresponding clipboard reader. Clipboard helpers run on the host running Orbit. Over SSH without a forwarded display or on a headless machine, use your local terminal’s native copy and paste. Missing helpers give a nonfatal status message.
+Orbit uses wl-clipboard on Wayland, xclip or xsel on X11, and pbcopy/pbpaste on macOS. If the terminal sends Shift+Insert as a key, Orbit uses the corresponding clipboard reader. Clipboard helpers run on the host running Orbit. Over SSH without a forwarded display or on a headless machine, use your local terminal’s native copy and paste. Missing helpers give a nonfatal status message. For SSH terminals that allow clipboard writes, set `ORBIT_OSC52=1` to enable a fallback for explicit copies only. This sends Base64 content to the terminal, which can ignore or truncate it. Orbit reports the request as sent because there is no acknowledgement. The helper-based paste limit is 4 MiB. Terminal-native bracketed paste does not use that helper.
+
+Only data emitted by the harness can be copied. Some tools report a short result or a command target limited to 512 characters. Review commands before executing them.
 
 ## Keyboard
 
@@ -122,6 +141,12 @@ Orbit uses wl-clipboard on Wayland, xclip or xsel on X11, and pbcopy/pbpaste on 
 | PageUp/PageDown | Scroll a conversation page with two rows of overlap |
 | Ctrl+Up/Down or F7/F8 | Scroll one row |
 | Ctrl+Home/End or F9/F10 | Jump to first/latest. Plain Home/End also jump with an empty draft while reading history. |
+| Ctrl+C / Alt+Y | Copy selection. Alt+Y also copies the focused block, path, patch or latest answer. |
+| Ctrl+F / Enter / Shift+Enter | Search / next / previous |
+| F2 / Space / Left or Right | Document navigation / toggle / close or open. Shift applies to all. |
+| Alt+Up/Down / Alt+Home / Alt+Right | Previous or next user prompt / response start / next heading |
+| F3 / F4 | File references / toggle code line numbers |
+| ? | Help with an empty draft |
 | F6 or `/mouse` | Toggle application scrolling and native selection |
 | Ctrl+R | Browse recent sessions. Arrows select and Enter resumes. |
 | Ctrl+G | Review changes without losing a draft |
@@ -132,6 +157,10 @@ Orbit uses wl-clipboard on Wayland, xclip or xsel on X11, and pbcopy/pbpaste on 
 Use `/help`, `/stats`, `/context`, `/cost`, `/memory`, `/diff`, `/resume`, `/mode`, `/clear` and `/exit`. The single configured model is shown by `/model`. The harness compacts automatically during request preparation. `/compact` explains that behavior.
 
 ## Offline demo
+
+Run `orbit --demo --scenario markdown` for a simulated permission review with streamed Markdown, a table, code, a diff, an error and long tool output. Try Ctrl+Home, Ctrl+F, F2, F3 and `/copy code 2`. Clipboard actions in the demo still use the real clipboard.
+
+From `apps/orbit-tui`, run `python tests/selection.py` after a release build to test SGR drag, OSC 52 and helper failure in a PTY. Use `--wayland` only on a disposable display because it changes that clipboard. Run `cargo test --release viewport_measurement -- --ignored --nocapture` to time cold layout and cached viewport generation.
 
 Run `orbit --demo --scenario long-conversation` for 40 preloaded fixture reviews with tool results and code blocks followed by 500 streamed lines. Try PageUp during streaming, Ctrl+G and Esc to visit the diff, then Ctrl+End to follow.
 
@@ -157,6 +186,6 @@ bun test ./src
 
 The integration test uses temporary credentials, a clipboard stand-in and an offline SDK stream through the release client and the actual agent loop. It checks workspace isolation, login, retry and logout. The Linux PTY smoke test runs an approved `pwd` in a temporary directory, checks demo cancellation, resizes the terminal and compares termios before and after Ctrl+D and SIGTERM. The SDK fixture feeds local SSE data into a subprocess. No provider credits are required for verification.
 
-The Rust event loop selects keyboard, paste, resize, metadata, agent events and monotonic animation timers. Bounded channels carry 32 commands and 256 events. Up to 128 queued events are applied before drawing. Ratatui updates changed cells. Conversation rows are cached by logical line and width. Diff syntax colouring runs on visible rows.
+The Rust event loop selects keyboard, paste, resize, metadata, agent events and monotonic animation timers. Bounded channels carry 32 commands and 256 events. Up to 128 queued events are applied before drawing. Ratatui updates changed cells. Conversation blocks retain Markdown source and parsed logical lines. The visual cache maps each wrapped row to byte ranges in those lines. Resizing reflows parsed blocks. Selection and search overlays are painted only for visible rows. Diff syntax colouring runs on visible rows.
 
 The child receives the launch directory through `ORBIT_ROOT`. JSON Lines v1 reserves stdout for protocol events. Rust isolates stderr. A request ID correlates each submit, delta, tool, permission decision and terminal outcome. Bun validates commands, assigns session and permission UUIDs, and awaits tool decisions before execution. Rust submits the next queued task only after successful completion. On protocol failure, restart Orbit after correcting the dependency or harness error.

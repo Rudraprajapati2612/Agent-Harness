@@ -1,10 +1,8 @@
+use crate::layout::width;
 use crate::protocol::plain;
-fn width(g: &str) -> usize {
-    if g == "\t" { 4 } else { g.width() }
-}
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+use std::{cell::RefCell, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
 pub struct Editor {
@@ -13,15 +11,17 @@ pub struct Editor {
     history: Vec<String>,
     index: usize,
     draft: String,
+    wrapped: RefCell<Option<(usize, Rc<Vec<usize>>)>>,
 }
 
 pub struct Layout {
-    pub starts: Vec<usize>,
+    pub starts: Rc<Vec<usize>>,
     pub x: usize,
     pub y: usize,
 }
 impl Editor {
     pub fn take(&mut self, remember: bool) -> String {
+        self.wrapped.take();
         self.pos = 0;
         if remember {
             self.history.push(self.text.clone());
@@ -30,6 +30,7 @@ impl Editor {
         std::mem::take(&mut self.text)
     }
     pub fn insert(&mut self, value: &str) {
+        self.wrapped.take();
         let s = plain(&value.replace("\r\n", "\n").replace('\r', "\n"));
         self.text.insert_str(self.pos, &s);
         self.pos += s.len();
@@ -45,24 +46,29 @@ impl Editor {
         }
     }
     pub fn layout(&self, w: usize) -> Layout {
-        let mut starts = vec![0];
-        let mut x = 0;
-        for (i, g) in self.text.grapheme_indices(true) {
-            let n = width(g);
-            if g == "\n" {
-                starts.push(i + 1);
-                x = 0;
-                continue;
+        let mut cache = self.wrapped.borrow_mut();
+        if cache.as_ref().is_none_or(|(width, _)| *width != w) {
+            let mut starts = vec![0];
+            let mut x = 0;
+            for (i, g) in self.text.grapheme_indices(true) {
+                let n = width(g);
+                if g == "\n" {
+                    starts.push(i + 1);
+                    x = 0;
+                    continue;
+                }
+                if x + n > w {
+                    starts.push(i);
+                    x = 0
+                }
+                x += n;
             }
-            if x + n > w {
-                starts.push(i);
-                x = 0
+            if x == w && w > 0 {
+                starts.push(self.text.len())
             }
-            x += n;
+            *cache = Some((w, Rc::new(starts)));
         }
-        if x == w && w > 0 {
-            starts.push(self.text.len())
-        }
+        let starts = cache.as_ref().unwrap().1.clone();
         let y = starts.partition_point(|i| *i <= self.pos) - 1;
         Layout {
             x: self.text[starts[y]..self.pos]
@@ -88,6 +94,7 @@ impl Editor {
                 self.pos += after.find('\n').unwrap_or(after.len())
             }
             Delete => {
+                self.wrapped.take();
                 self.text.drain(self.pos..right);
                 self.snap()
             }
@@ -102,6 +109,7 @@ impl Editor {
                         .map_or(0, |(i, g)| i + g.len()),
                     _ => left,
                 };
+                self.wrapped.take();
                 self.text.drain(i..self.pos);
                 self.pos = i;
                 self.snap()
@@ -128,6 +136,7 @@ impl Editor {
                         self.draft = self.text.clone()
                     }
                     self.index = i;
+                    self.wrapped.take();
                     self.text = self.history.get(i).unwrap_or(&self.draft).clone();
                     self.pos = self.text.len();
                 }

@@ -2,17 +2,21 @@ use ratatui::prelude::*;
 macro_rules! palette {($($key:ident=$hex:literal),*)=>{$(pub const $key:Color=Color::from_u32($hex);)*}}
 palette!(
     BG = 0x101114,
+    CODE = 0x191B20,
+    INLINE = 0xE5B890,
+    KEYWORD = 0xC4A7E7,
+    REF = 0x72A8B2,
     SURFACE = 0x17191D,
-    SELECT = 0x1D2026,
+    SELECT = 0x25313B,
     BRAND = 0xFF8A4C,
     AMBER = 0xFFB783,
     DEEP = 0xD96532,
     SHADE = 0x8F3B1B,
     CYAN = 0x67D5E8,
     PATH = 0xA5D8FF,
-    TEXT = 0xE8E9ED,
+    TEXT = 0xE4E4E7,
     SECOND = 0xB0B5BF,
-    MUTED = 0x8B919D,
+    MUTED = 0x9198A5,
     BORDER = 0x30343B,
     OK = 0x63D995,
     WARN = 0xEBCB72,
@@ -47,7 +51,7 @@ pub fn fallback(buf: &mut Buffer, mono: bool) {
             return Color::Reset;
         }
         match c {
-            BG | SURFACE | ADD_BG | DEL_BG => Color::Black,
+            BG | CODE | SURFACE | ADD_BG | DEL_BG => Color::Black,
             SELECT | BORDER | MUTED => Color::DarkGray,
             BRAND | DEEP | SHADE => Color::Yellow,
             AMBER | WARN => Color::LightYellow,
@@ -58,6 +62,9 @@ pub fn fallback(buf: &mut Buffer, mono: bool) {
         }
     }
     for c in &mut buf.content {
+        if mono && matches!(c.bg, SELECT | WARN | BRAND) {
+            c.modifier.insert(Modifier::REVERSED)
+        }
         c.fg = map(c.fg, mono);
         c.bg = map(c.bg, mono);
         if !mono {

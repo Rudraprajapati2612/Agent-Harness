@@ -61,6 +61,7 @@ pub fn long_conversation(a: &mut crate::app::App) {
     a.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 }
 
+pub const MARKDOWN: &str = "Explain permission handling and show decision examples.";
 fn scenario(text: &str) -> Vec<(u64, Event)> {
     let mut steps = Vec::new();
     let stream = |id: &str, text: &str| {
@@ -76,6 +77,80 @@ fn scenario(text: &str) -> Vec<(u64, Event)> {
             })
             .collect::<Vec<_>>()
     };
+    if text == MARKDOWN {
+        steps.push((
+            1,
+            Tool {
+                call: "fixture".into(),
+                op: "Run".into(),
+                target: "cargo test --offline".into(),
+            },
+        ));
+        steps.push((
+            10,
+            Result {
+                call: "fixture".into(),
+                ok: true,
+                detail: (1..=65)
+                    .map(|n| format!("fixture {n:02}  permission round trip ... ok"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            },
+        ));
+        steps.push((
+            1,
+            Tool {
+                call: "missing".into(),
+                op: "Read".into(),
+                target: "archived.log".into(),
+            },
+        ));
+        steps.push((
+            10,
+            Result {
+                call: "missing".into(),
+                ok: false,
+                detail: "Fixture error · archived.log was not found".into(),
+            },
+        ));
+        steps.push((
+            1,
+            Diff {
+                files: serde_json::from_str(include_str!("demo.json")).unwrap(),
+            },
+        ));
+        for t in include_str!("markdown.md").split_inclusive('\n') {
+            steps.push((
+                45,
+                Delta {
+                    message: "architecture".into(),
+                    text: t.into(),
+                },
+            ))
+        }
+        steps.push((
+            1,
+            Event::Usage {
+                usage: crate::protocol::Usage {
+                    requests: 3,
+                    tools: 2,
+                    input: Some(14820),
+                    output: Some(2940),
+                    used: Some(38000),
+                    capacity: Some(100000),
+                    seconds: 3.42,
+                    ..Default::default()
+                },
+            },
+        ));
+        steps.push((
+            1,
+            Done {
+                summary: "3.42s · 14820↓ 2940↑".into(),
+            },
+        ));
+        return steps;
+    }
     steps.extend(stream("intro","I'll inspect the existing middleware, route registration and Redis configuration before making changes."));
     if text == "long" || text == REVIEW {
         for i in 0..500 {
@@ -290,3 +365,4 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) {
         .await;
     }
 }
+pub const SOURCE: &str = "type Decision = 'once' | 'session' | 'deny';\n\nexport function finish(allowed: boolean, remember: boolean) {\n    return { allowed, remember };\n}";

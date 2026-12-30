@@ -10,8 +10,11 @@ use tokio::{
 pub struct Copies {
     pub response: String,
     pub code: String,
+    pub codes: Vec<String>,
+    pub markdown: String,
+    pub command: String,
     pub error: String,
-    shell: bool,
+    pub shell: bool,
     partial: Option<(String, String)>,
 }
 impl Copies {
@@ -36,25 +39,15 @@ impl Copies {
         }
     }
     pub fn completed(&mut self, body: &str) {
-        self.response = plain(body);
-        let mut open = None;
-        let mut code = String::new();
-        for line in self.response.split_inclusive('\n') {
-            let l = line.trim_start();
-            if let Some(fence) = open {
-                if l.trim_end() == fence {
-                    self.code = std::mem::take(&mut code);
-                    open = None
-                } else {
-                    code.push_str(line)
-                }
-            } else if l.starts_with("```") || l.starts_with("~~~") {
-                open = Some(&l[..3]);
-            }
+        self.markdown = plain(body);
+        let doc = crate::document::Document::markdown(&self.markdown);
+        self.response = doc.text();
+        self.codes = doc.codes();
+        if let Some(code) = self.codes.last() {
+            self.code = code.clone()
         }
     }
 }
-
 pub enum Action {
     Copy(String),
     Paste,
@@ -81,7 +74,7 @@ async fn invoke(tool: &str, args: &[&str], action: &Action) -> std::io::Result<O
                 .unwrap()
                 .write_all(text.as_bytes())
                 .await?;
-            Outcome::Banner("Copied to clipboard")
+            Outcome::Banner("✓ Copied to clipboard")
         }
         Action::Paste => {
             let mut data = String::new();
@@ -142,5 +135,19 @@ pub async fn run(action: Action) -> Outcome {
             return outcome;
         }
     }
-    Outcome::Banner("Clipboard unavailable · Use terminal selection and native copy/paste")
+    if let Action::Copy(text) = action
+        && env::var("ORBIT_OSC52").as_deref() == Ok("1")
+    {
+        use base64::Engine;
+        use std::io::Write;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+        let mut stdout = std::io::stdout().lock();
+        if write!(stdout, "\x1b]52;c;{encoded}\x07")
+            .and_then(|_| stdout.flush())
+            .is_ok()
+        {
+            return Outcome::Banner("OSC 52 sent · terminal cannot confirm copy");
+        }
+    }
+    Outcome::Banner("Clipboard unavailable · install wl-clipboard or xclip, or use F6")
 }
