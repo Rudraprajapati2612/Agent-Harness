@@ -1,0 +1,6 @@
+{"i":0,"marks":["system","task"],"count":6764,"countMs":476.316027,"ordinary":4,"read":0,"write":6760,"output":4}
+{"i":1,"marks":["system","task","message-2"],"count":9195,"countMs":283.1403399999999,"ordinary":2,"read":6760,"write":2433,"output":4}
+{"i":2,"marks":["system","task","message-4","message-2"],"count":11626,"countMs":286.78781100000015,"ordinary":2,"read":9193,"write":2431,"output":8}
+{"i":3,"marks":["system","task","message-6","message-4"],"count":14057,"countMs":288.76488100000006,"ordinary":2,"read":11624,"write":2431,"output":8}
+{"i":4,"marks":["system","task","message-8","message-6"],"count":16488,"countMs":270.8302759999997,"ordinary":2,"read":14055,"write":2431,"output":8}
+{"i":5,"marks":["system","task","message-10","message-8"],"count":18919,"countMs":284.8035260000006,"ordinary":2,"read":16486,"write":2431,"output":8}

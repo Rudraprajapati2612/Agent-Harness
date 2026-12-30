@@ -1,0 +1,14 @@
+{"name":"count","status":200,"count":27}
+{"name":"default","status":200,"stop":"end_turn","blocks":[["text",false]],"input":27,"read":0,"write":0,"output":27,"thinking":0}
+{"name":"tiny","status":200,"stop":"max_tokens","blocks":[["text",false]],"input":27,"read":0,"write":0,"output":4,"thinking":0}
+{"name":"budget","status":200,"stop":"end_turn","blocks":[["text",false]],"input":27,"read":0,"write":0,"output":27,"thinking":0}
+{"name":"disabled","status":200,"stop":"end_turn","blocks":[["text",false]],"input":25,"read":0,"write":0,"output":3,"thinking":0}
+{"name":"adaptive","status":200,"stop":"end_turn","blocks":[["text",false]],"input":27,"read":0,"write":0,"output":27,"thinking":0}
+{"name":"low","status":200,"stop":"end_turn","blocks":[["text",false]],"input":27,"read":0,"write":0,"output":27,"thinking":0}
+{"name":"high","status":200,"stop":"end_turn","blocks":[["thinking",true],["text",false]],"input":27,"read":0,"write":0,"output":29,"thinking":26}
+{"name":"complex-default","status":200,"stop":"max_tokens","blocks":[["thinking",true]],"input":59,"read":0,"write":0,"output":384,"thinking":384}
+{"name":"complex-disabled","status":200,"stop":"max_tokens","blocks":[["text",false]],"input":57,"read":0,"write":0,"output":384,"thinking":0}
+{"name":"complex-adaptive","status":200,"stop":"max_tokens","blocks":[["thinking",true]],"input":59,"read":0,"write":0,"output":384,"thinking":384}
+{"name":"complex-low","status":200,"stop":"max_tokens","blocks":[["thinking",true]],"input":59,"read":0,"write":0,"output":384,"thinking":384}
+{"name":"complex-high","status":200,"stop":"max_tokens","blocks":[["thinking",true]],"input":59,"read":0,"write":0,"output":384,"thinking":384}
+{"name":"complex-budget","status":200,"stop":"end_turn","blocks":[["thinking",true],["text",false]],"input":59,"read":0,"write":0,"output":571,"thinking":567}

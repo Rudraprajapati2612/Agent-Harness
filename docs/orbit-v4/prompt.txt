@@ -1,0 +1,20 @@
+Investigate how this project handles external web research,
+starting from a user submitting a URL through to the final answer.
+
+Trace URL classification, web tool registration, HTTP fetching,
+redirect handling, timeout handling, GitHub-specific retrieval,
+content extraction, credential handling and error propagation.
+
+Compare the implementation against its existing tests.
+
+Produce:
+1. Complete execution flow.
+2. A function-level responsibility table.
+3. A comparison of GitHub retrieval and ordinary website retrieval.
+4. Five important edge cases and whether they are tested.
+5. Three performance improvement opportunities.
+6. A prioritized engineering roadmap.
+
+Support every technical claim with file paths and line numbers.
+Use local source files only. Do not access external websites,
+modify files or execute commands.
