@@ -290,6 +290,7 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) {
                         id: None,
                         event: History {
                             messages: vec![Message {
+                                reason: None,
                                 user: true,
                                 text: session,
                             }],
@@ -366,3 +367,145 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) {
     }
 }
 pub const SOURCE: &str = "type Decision = 'once' | 'session' | 'deny';\n\nexport function finish(allowed: boolean, remember: boolean) {\n    return { allowed, remember };\n}";
+
+pub const FLOW: &str = r#"```mermaid
+flowchart TD
+A[[RPC provider]] -->|WebSocket| B[Watcher]
+B --> C[Parser]
+C --> D[Event queue]
+C --> E[(Redis)]
+D --> F[Alert service]
+F --> G[(PostgreSQL)]
+F -.-> H[Dispatcher]
+H --> I[[Discord]]
+H --> J[[Telegram]]
+```"#;
+
+pub fn fixture(a: &mut crate::app::App, name: &str) {
+    if name == "long-prompt" {
+        let draft = (1..=100)
+            .map(|i| match i {
+                12 => "\tconst classify = (id: string): string => `event: ${id}`;".into(),
+                13 => "\tif (event) await queue.publish(classify(event.id));".into(),
+                50 => "  50. Compare backpressure and retry semantics. ".repeat(5),
+                51 => "      a. Distinguish a lost acknowledgement from a rejected request.".into(),
+                _ => format!(
+                    "{i:03}  Trace event → queue → consumer · 東京 👩‍💻 · preserve e\u{301} and tabs."
+                ),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        a.paste(&draft);
+        return;
+    }
+    a.request = 1;
+    if name == "analytics" {
+        use crate::analytics::Metric;
+        let mut record = |value| {
+            a.analytics
+                .push(serde_json::from_value::<Metric>(value).unwrap())
+        };
+        let mut input = 0;
+        let mut output = 0;
+        let mut reads = 0;
+        let mut writes = 0;
+        for (i, n) in [4100, 12400, 21800, 35200, 57400, 13200]
+            .into_iter()
+            .enumerate()
+        {
+            let id = i + 1;
+            let reset = id == 6;
+            let read = if id == 1 || reset { 0 } else { n / 2 };
+            let write = if reset { 1600 } else { 400 };
+            input += n;
+            output += 800;
+            reads += read;
+            writes += write;
+            record(
+                serde_json::json!({"kind":"context","name":if reset{"synthesis"}else{"investigation"},"request":id,"estimated":n+120,"margin":2048,"reserved":4096,"parts":{"system":900,"result":n-2000,"dialogue":1100},"pruned":if id==4{2}else{0},"compacted":if id==5{3}else{0},"before":reset.then_some(58200),"after":reset.then_some(13320)}),
+            );
+            record(
+                serde_json::json!({"kind":"model","name":"Offline demo","request":id,"ms":3100,"ttft":420,"input":n,"output":800,"read":read,"write":write,"stop":if reset{"end_turn"}else{"tool_use"}}),
+            );
+            if !reset {
+                record(
+                    serde_json::json!({"kind":"tool","name":"Read local","request":id,"path":FILES[i%3],"ok":id!=3,"duplicate":id==4,"ms":80,"bytes":id*3400}),
+                )
+            }
+        }
+        a.usage = crate::protocol::Usage {
+            input: Some(input),
+            output: Some(output),
+            cached: Some(reads),
+            cache_write: Some(writes),
+            peak: Some(58200),
+            used: Some(14000),
+            resets: Some(1),
+            capacity: Some(65536),
+            tools: 5,
+            requests: 6,
+            ttft: Some(0.42),
+            seconds: 19.,
+            ..Default::default()
+        };
+        a.view = crate::app::View::Stats;
+        return;
+    }
+    if name == "diagrams" {
+        let large = (0..32)
+            .map(|i| format!("N{i} --> N{}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut raw = String::new();
+        for s in [
+            "flowchart TD\nA --> B",
+            "flowchart LR\nClient --> API --> Store[(Database)]",
+            "flowchart TB\nA --> C\nB --> C\nC --> D\nC --> E",
+            "flowchart TD\nA --> B --> C --> A\nC --> C",
+            "flowchart LR\nX --> Y\nZ",
+            &format!("flowchart TD\n{large}"),
+            "flowchart TD\nA -->",
+            "sequenceDiagram\nA->>B: Hello",
+            "flowchart TD\nA[An intentionally long label for reviewing message delivery and backpressure] --> B",
+        ] {
+            raw.push_str(&format!("\n\n```mermaid\n{s}\n```"))
+        }
+        a.chat.delta("graphs".into(), raw);
+        a.chat.scroll.mode = crate::conversation::ScrollMode::ReadingHistory;
+        return;
+    }
+    let prompt = (1..=24)
+        .map(|i| format!("{i}. Check the event pipeline and cite the evidence."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    a.chat.user(prompt);
+    a.chat
+        .delta("plan".into(), "I'll inspect the repository.".into());
+    a.chat.progress("plan");
+    for path in FILES {
+        a.chat.tool(path.into(), "Read local".into(), path.into());
+        a.chat.result(path, true, "0.01s".into());
+    }
+    a.chat.group_activity();
+    let mut raw = String::new();
+    for (i,(heading,body)) in [
+ ("Ingestion","The watcher subscribes to slot updates and forwards each signature with its observed slot. Check the approval boundary in src/index.ts:3-5."),
+ ("Transport","The client reconnects after a dropped stream. A reconnect alone cannot prove every update was delivered."),
+ ("Parsing","The parser extracts the signature before enqueueing work. Identical signatures can arrive on separate connections."),
+ ("Event queue","Partitioning by account keeps related updates ordered within one consumer group."),
+ ("Redis","The deduplication key expires after the retry window. A delayed replay can outlive that key."),
+ ("Storage","PostgreSQL owns the durable notification record. Inspect the insert and acknowledgement sequence together."),
+ ("Retries","Retry only after classifying a transport failure. Track attempts by destination."),
+ ("Duplicates","A process can exit after delivery but before acknowledgement. A unique delivery key bounds duplicate writes."),
+ ("Notifications","Discord and Telegram have separate delivery budgets. A slow destination should leave the other runnable."),
+ ("Permissions","The fixture returns an explicit decision in src/index.ts:3-5. Check that denial propagates to the caller."),
+ ("Evidence","| Component | Boundary | Evidence |\n|---|---|---|\n| Gateway | `authorize()` | src/index.ts:3-5 |\n| Worker | Queue acknowledgements and retry order | Needs runtime trace |\n| Database | Durable event identifier | Schema review pending |"),
+ ("Observability","Measure queue age separately from provider latency. Compare the oldest pending item to the retry deadline."),
+ ("Recovery","Resume from the last committed offset and check for overlap with the live subscription."),
+ ("Architecture",FLOW),
+ ("Remaining work","The dashed dispatcher link still needs verification. Trace a failed delivery before relying on the retry policy.")
+ ].iter().enumerate(){raw.push_str(&format!("## {:02}  {heading}\n\n{body}\n\n",i+1))}
+    a.copies.completed(&raw);
+    a.chat.delta("review".into(), raw);
+    a.chat.scroll.mode = crate::conversation::ScrollMode::ReadingHistory;
+}

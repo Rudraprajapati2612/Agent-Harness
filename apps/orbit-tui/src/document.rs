@@ -5,8 +5,9 @@ use regex::Regex;
 use std::sync::LazyLock;
 use unicode_width::UnicodeWidthStr;
 
-pub static FILE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:[\w./-]+/)?[\w-]+\.[a-zA-Z][\w-]*(?::\d+)?").unwrap());
+pub static FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[\w./-]+/)?[\w-]+\.[a-zA-Z][\w-]*(?::\d+(?:-\d+)?)?").unwrap()
+});
 
 #[derive(Default, Debug)]
 pub enum Kind {
@@ -36,6 +37,8 @@ pub struct Logical {
     pub prefix: String,
     pub gap: bool,
     pub visible: bool,
+    pub table: Option<String>,
+    pub graph: Option<(crate::diagram::Graph, crate::diagram::Drawing)>,
 }
 impl Logical {
     pub fn new(kind: Kind, spans: Row) -> Self {
@@ -212,7 +215,7 @@ impl Document {
                             let n = level as u8;
                             current.kind = Kind::Heading(n);
                             current.gap = !self.lines.is_empty();
-                            next = style.bold().fg(match n {
+                            next = style.bold().fg(CYAN).fg(match n {
                                 1 => BRAND,
                                 2 => TEXT,
                                 3 => AMBER,
@@ -274,12 +277,13 @@ impl Document {
                             code = Some((lang, complete));
                         }
                         Tag::Table(cols) => {
+                            current.table = Some(raw[range.clone()].to_owned());
                             table = Some(cols.len());
                             first_cell = true;
                         }
                         Tag::TableHead => {
                             col = 0;
-                            next = style.bold()
+                            next = style.bold().fg(CYAN)
                         }
                         Tag::TableRow => col = 0,
                         Tag::TableCell => {
@@ -308,6 +312,19 @@ impl Document {
                                 },
                                 Row::default(),
                             );
+                            if let Kind::Header {
+                                source,
+                                complete: true,
+                                ..
+                            } = &header.kind
+                                && matches!(lang.as_str(), "mermaid" | "orbit-diagram")
+                            {
+                                header.graph =
+                                    crate::diagram::Graph::parse(&lang, source).map(|g| {
+                                        let d = g.layout(None, false);
+                                        (g, d)
+                                    });
+                            }
                             header.gap = !self.lines.is_empty();
                             self.lines.push(header);
                             let Kind::Header { source, .. } = &self.lines.last().unwrap().kind

@@ -1200,7 +1200,7 @@ fn preferences_line_numbers_and_search_paste() {
     a.request = 1;
     a.chat
         .delta("1".into(), "```rust\n    hello();\n```".into());
-    key(&mut a, F(4));
+    key(&mut a, F(5));
     assert!(render(&mut a, 80, 24).1.contains("1      hello();"));
     local(&mut a, "/copy all");
     assert_eq!(clipboard_text(&mut a), "    hello();");
@@ -1223,4 +1223,501 @@ fn preferences_line_numbers_and_search_paste() {
     assert_eq!(value["mouse"], false);
     assert_eq!(value["view"], "focus");
     assert_eq!(value["width"], usize::MAX);
+}
+
+#[test]
+fn continuation_phase_estimate_and_cancellation() {
+    let mut a = app();
+    a.paste("continue");
+    key(&mut a, Enter);
+    event(
+        &mut a,
+        Event::Phase {
+            label: "Continuing response 1 · waiting for provider".into(),
+        },
+    );
+    event(
+        &mut a,
+        Event::Usage {
+            usage: Usage {
+                upcoming: Some(12000),
+                reserved: Some(4096),
+                capacity: Some(32000),
+                ..Default::default()
+            },
+        },
+    );
+    let text = render(&mut a, 120, 36).1;
+    assert!(text.contains("Continuing response 1"));
+    assert!(text.contains("ctx ~12.0k"));
+    key(&mut a, Esc);
+    assert_eq!(a.execution, Execution::Cancelling);
+    event(&mut a, Event::Cancelled);
+    assert!(!a.busy());
+    assert!(a.phase.is_none());
+}
+
+#[test]
+fn independent_editor() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    for (n, w, h, cap) in [
+        (100, 80, 24, 6),
+        (1000, 100, 30, 8),
+        (100, 120, 40, 10),
+        (100, 160, 50, 12),
+        (100, 200, 55, 14),
+        (100, 200, 60, 15),
+    ] {
+        let mut a = transcript(300);
+        let text = "界👩‍💻\tline\n".repeat(n);
+        a.paste(&text);
+        render(&mut a, w, h);
+        let old = a.chat.scroll.offset;
+        assert_eq!(a.edit.area.height, cap);
+        let m = MouseEvent {
+            column: 7,
+            row: a.edit.area.y,
+            kind: MouseEventKind::ScrollUp,
+            modifiers: M::NONE,
+        };
+        for _ in 0..400 {
+            a.pointer(m)
+        }
+        render(&mut a, w, h);
+        assert_eq!(a.edit.top, 0);
+        assert_eq!(a.chat.scroll.offset, old);
+        a.pointer(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            ..m
+        });
+        assert_eq!(a.edit.pos, 3);
+        a.key(KeyEvent::new(Down, M::SHIFT));
+        let selection = a.edit.selection().unwrap();
+        key(&mut a, F(4));
+        render(&mut a, 80, 24);
+        assert_eq!(a.edit.selection(), Some(selection));
+        key(&mut a, Enter);
+        assert!(a.outgoing.is_empty());
+        a.key(KeyEvent::new(Char('z'), M::CONTROL));
+        assert_eq!(a.edit.text, text);
+        a.key(KeyEvent::new(Char('y'), M::CONTROL));
+        assert_ne!(a.edit.text, text);
+        a.key(KeyEvent::new(Char('z'), M::CONTROL));
+        key(&mut a, Esc);
+        key(&mut a, Enter);
+        assert!(matches!(a.outgoing.last(),Some(Command::Submit{text:v,..}) if v==&text));
+        let view = render(&mut a, w, h).1;
+        assert!(view.contains("Show full prompt"));
+    }
+}
+
+#[test]
+fn diagram_contract() {
+    use crate::diagram::Graph;
+    for dir in ["TD", "TB", "LR"] {
+        let src = format!(
+            "flowchart {dir}\nA[\"界\"] -->|fetch| B[(Redis)]\nB -.-> C{{Ready}}\nC --> A\nB --> B\nD[[External]]\nD --> B"
+        );
+        let g = Graph::parse("mermaid", &src).unwrap();
+        assert_eq!((g.nodes.len(), g.edges.len()), (4, 5));
+        let d = g.layout(None, false);
+        assert_eq!(d.rows, g.layout(None, false).rows);
+        let output = d
+            .rows
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(output.contains("fetch") && output.contains(if dir == "LR" { "▶" } else { "▼" }));
+        assert_eq!(
+            d.rows
+                .iter()
+                .flat_map(|r| &r.spans)
+                .filter(|s| s.style.bg == Some(CODE) && s.content.starts_with('┌'))
+                .count(),
+            4
+        );
+        assert_eq!(g.relations(None).len(), 5);
+    }
+    for src in [
+        "A -->",
+        "click A url",
+        "A[X]\nA[Y]",
+        "A --> B:::style",
+        "A[<script>]",
+        "A -->|bad",
+    ] {
+        assert!(Graph::parse("mermaid", &format!("flowchart TD\n{src}")).is_none())
+    }
+    assert!(
+        Graph::parse(
+            "mermaid",
+            &format!("flowchart TD\n{}", "A --> B\n".repeat(97))
+        )
+        .is_none()
+    );
+    let json = r#"{"version":1,"direction":"TD","nodes":[{"id":"A","label":"test"}],"edges":[{"from":"A","to":"A"}]}"#;
+    assert!(Graph::parse("orbit-diagram", json).is_some());
+    assert!(
+        Graph::parse(
+            "orbit-diagram",
+            &json.replace("\"to\":\"A\"", "\"to\":\"B\"")
+        )
+        .is_none()
+    )
+}
+#[test]
+fn panels_restore_and_copy() {
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta("1".into(),"# Review\n\n## Data\n\nSee src/index.ts:1-2\n\n|Key|Status|\n|---|---|\n|redis|live|\n\n```mermaid\nflowchart TD\nA --> B\n```".into());
+    a.files = vec!["src/index.ts".into()];
+    let text = render(&mut a, 120, 40).1;
+    assert!(text.contains("Architecture · 2 components"));
+    local(&mut a, "/diagram");
+    key(&mut a, Tab);
+    key(&mut a, Char(' '));
+    assert!(render(&mut a, 80, 24).1.contains("status unknown"));
+    key(&mut a, Char('y'));
+    assert_eq!(clipboard_text(&mut a), "flowchart TD\nA --> B\n");
+    key(&mut a, Esc);
+    local(&mut a, "/table");
+    key(&mut a, Char('m'));
+    assert!(clipboard_text(&mut a).contains("|---|---|"));
+    key(&mut a, Char('t'));
+    assert_eq!(clipboard_text(&mut a), "Key\tStatus\nredis\tlive");
+    key(&mut a, Esc);
+    a.paste("unfinished draft");
+    key(&mut a, F(11));
+    assert!(render(&mut a, 160, 50).1.contains("Outline"));
+    key(&mut a, Down);
+    key(&mut a, Char(' '));
+    key(&mut a, Enter);
+    assert!(a.chat.destination.is_some());
+    render(&mut a, 100, 30);
+    key(&mut a, F(3));
+    key(&mut a, Enter);
+    key(&mut a, Char('y'));
+    assert_eq!(clipboard_text(&mut a).split('\n').count(), 2);
+    key(&mut a, Esc);
+    assert_eq!(a.edit.text, "unfinished draft");
+    assert!(a.outgoing.is_empty())
+}
+
+#[test]
+fn routine_activity_and_limits() {
+    let mut a = app();
+    key(&mut a, Enter);
+    a.chat
+        .delta("plan".into(), "I'll inspect the repository.".into());
+    a.chat.progress("plan");
+    a.chat.tool("1".into(), "Read".into(), "test.rs".into());
+    a.chat.result("1", true, "ok".into());
+    a.chat.delta(
+        "answer".into(),
+        "The review contains the word partial.".into(),
+    );
+    event(
+        &mut a,
+        Event::Done {
+            summary: "2s · 10↓ 2↑".into(),
+        },
+    );
+    let t = render(&mut a, 100, 30).1;
+    assert!(
+        t.contains("Activity · 2")
+            && t.contains("Completed in 2s · execution")
+            && t.contains("word partial")
+            && !t.contains("I'll inspect")
+    );
+    key(&mut a, Tab);
+    assert!(render(&mut a, 100, 30).1.contains("I'll inspect"));
+}
+
+#[test]
+fn scenario_buffers() {
+    for (w, h) in [(80, 24), (100, 30), (120, 40), (160, 50), (200, 55)] {
+        let snapshot = |a: &mut App, name: &str, expected: &str| {
+            let text = render(a, w, h).1;
+            assert!(text.contains(expected), "{name} {w} {text}");
+            if let Some(dir) = std::env::var_os("ORBIT_SNAPSHOTS") {
+                let path = std::path::PathBuf::from(dir).join(format!("{name}-{w}x{h}.txt"));
+                std::fs::write(
+                    path,
+                    text.lines()
+                        .map(str::trim_end)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+                .unwrap();
+            }
+        };
+        let mut a = app();
+        demo::fixture(&mut a, "long-prompt");
+        snapshot(&mut a, "prompt", "100 lines");
+        key(&mut a, F(4));
+        snapshot(&mut a, "expanded", "Newline");
+        assert!(a.outgoing.is_empty());
+        let mut a = app();
+        demo::initialize(&mut a, false);
+        demo::fixture(&mut a, "architecture");
+        snapshot(&mut a, "conversation", "Show full prompt");
+        assert!(render(&mut a, w, h).1.contains("Activity"));
+        pointer(&mut a, 5, 8, 0);
+        snapshot(&mut a, "expanded-user", "10. Check");
+        a.chat.prompt_toggle(0);
+        render(&mut a, w, h);
+        key(&mut a, F(11));
+        snapshot(&mut a, "outline", "Architecture");
+        key(&mut a, Esc);
+        render(&mut a, w, h);
+        key(&mut a, F(3));
+        key(&mut a, Enter);
+        snapshot(&mut a, "source", "function finish");
+        key(&mut a, Esc);
+        local(&mut a, "/diagram");
+        snapshot(&mut a, "diagram", "10 components");
+        key(&mut a, Right);
+        key(&mut a, Down);
+        key(&mut a, Tab);
+        key(&mut a, Char(' '));
+        snapshot(&mut a, "component", "RPC provider");
+        key(&mut a, Esc);
+        local(&mut a, "/table");
+        snapshot(&mut a, "table", "Gateway");
+        key(&mut a, Esc);
+        let mut a = app();
+        demo::fixture(&mut a, "diagrams");
+        snapshot(&mut a, "inline", "Architecture");
+        local(&mut a, "/diagram");
+        snapshot(&mut a, "picker", "Choose");
+        key(&mut a, Up);
+        key(&mut a, Enter);
+        snapshot(&mut a, "fallback", "sequenceDiagram");
+        let mut a = app();
+        demo::fixture(&mut a, "analytics");
+        snapshot(&mut a, "overview", "Input tokens");
+        for (name, expected) in [
+            ("tokens", "Combined"),
+            ("context", "Context growth"),
+            ("tools", "duplicates"),
+            ("timeline", "tool_use"),
+        ] {
+            key(&mut a, Tab);
+            snapshot(&mut a, name, expected)
+        }
+        key(&mut a, Esc);
+        local(&mut a, "/trace");
+        snapshot(&mut a, "trace", "Execution trace");
+        key(&mut a, Down);
+        key(&mut a, Enter);
+        snapshot(&mut a, "request", "First text");
+        a.execution = Execution::Working;
+        ask(&mut a);
+        snapshot(&mut a, "priority", "Esc Deny");
+        assert!(a.outgoing.is_empty())
+    }
+}
+
+#[test]
+fn editor_wrapping_draft_and_cut() {
+    let mut a = app();
+    render(&mut a, 80, 24);
+    a.paste("prior\nquestion");
+    key(&mut a, Enter);
+    a.paste(&format!("{}\nx\n{}", "界".repeat(39), "b".repeat(40)));
+    let draft = a.edit.text.clone();
+    key(&mut a, Up);
+    assert_eq!(a.edit.layout(a.width).x, 1);
+    key(&mut a, Up);
+    assert_eq!(a.edit.layout(a.width).y, 1);
+    key(&mut a, Up);
+    assert_eq!(a.edit.layout(a.width).x, 40);
+    key(&mut a, Up);
+    assert_eq!(a.edit.text, draft);
+    a.key(KeyEvent::new(Char('p'), M::ALT));
+    assert_eq!(a.edit.text, "prior\nquestion");
+    a.key(KeyEvent::new(Char('n'), M::ALT));
+    assert_eq!(a.edit.text, draft);
+    a.key(KeyEvent::new(Up, M::SHIFT));
+    a.key(KeyEvent::new(Char('x'), M::CONTROL));
+    assert!(clipboard_text(&mut a).contains('\n'));
+    a.key(KeyEvent::new(Char('z'), M::CONTROL));
+    assert_eq!(a.edit.text, draft);
+    key(&mut a, F(4));
+    a.key(KeyEvent::new(Char('s'), M::CONTROL));
+    assert!(!a.edit.expanded);
+    assert_eq!(a.outgoing.len(), 1);
+}
+
+#[test]
+fn prompt_actions_and_recovery() {
+    let mut a = app();
+    a.request = 1;
+    let original = "Review the full source\n".repeat(20);
+    a.chat.user(original.clone());
+    a.paste("pending");
+    render(&mut a, 100, 30);
+    pointer(&mut a, 81, 2, 0);
+    assert_eq!(clipboard_text(&mut a), original);
+    pointer(&mut a, 89, 2, 0);
+    assert_eq!(a.edit.text, original);
+    a.key(KeyEvent::new(Char('z'), M::CONTROL));
+    assert_eq!(a.edit.text, "pending");
+    pointer(&mut a, 96, 2, 0);
+    assert!(a.edit.expanded);
+    assert_eq!(a.edit.text, original);
+    key(&mut a, Esc);
+    key(&mut a, Esc);
+    local(&mut a, "/continue");
+    assert!(a.outgoing.is_empty());
+    assert!(a.edit.text.starts_with("Continue"));
+}
+
+#[test]
+fn graph_round_trip_and_stable_panning() {
+    let json = r#"{"version":1,"direction":"LR","nodes":[{"id":"a","label":"Watch","sources":[{"path":"src/main.rs","start":1,"end":4}]},{"id":"b","type":"database","label":"Store"}],"edges":[{"from":"a","to":"b","label":"commit","status":"unverified"}]}"#;
+    let g = crate::diagram::Graph::parse("orbit-diagram", json).unwrap();
+    let exported = g.mermaid().unwrap();
+    let round = crate::diagram::Graph::parse("mermaid", &exported).unwrap();
+    assert_eq!(round.edges[0].status, "unverified");
+    assert_eq!(round.edges[0].label, "commit");
+    let mut a = app();
+    a.request = 1;
+    a.chat
+        .delta("graph".into(), format!("```orbit-diagram\n{json}\n```"));
+    render(&mut a, 100, 30);
+    local(&mut a, "/diagram");
+    key(&mut a, Tab);
+    key(&mut a, Char(' '));
+    assert!(render(&mut a, 80, 24).1.contains("src/main.rs:1-4"));
+    key(&mut a, Esc);
+    a.chat.delta(
+        "2".into(),
+        "```mermaid\nflowchart LR\nA --> B --> C --> D --> E --> F --> G --> H --> I\n```".into(),
+    );
+    render(&mut a, 80, 24);
+    local(&mut a, "/diagram");
+    key(&mut a, Enter);
+    let start = render(&mut a, 80, 24).1;
+    key(&mut a, Right);
+    assert_ne!(start, render(&mut a, 80, 24).1);
+    key(&mut a, Left);
+    assert_eq!(start, render(&mut a, 80, 24).1);
+    assert!(render(&mut a, 160, 50).1.contains("  I  "));
+}
+
+#[test]
+fn structured_outcome_only() {
+    let mut a = app();
+    key(&mut a, Enter);
+    event(
+        &mut a,
+        Event::Outcome {
+            status: "partial".into(),
+            coverage: vec![
+                ("Redis".into(), "verified".into()),
+                ("Storage".into(), "skipped".into()),
+            ],
+        },
+    );
+    event(
+        &mut a,
+        Event::Done {
+            summary: "3s · 2↓ 4↑".into(),
+        },
+    );
+    let view = render(&mut a, 120, 40).1;
+    assert!(
+        view.contains("◐ Partial")
+            && view.contains("Review coverage")
+            && !view.contains("○ Storage")
+    );
+    key(&mut a, Tab);
+    assert!(render(&mut a, 120, 40).1.contains("○ Storage"));
+    key(&mut a, Enter);
+    event(
+        &mut a,
+        Event::Outcome {
+            status: "context_budget".into(),
+            coverage: vec![],
+        },
+    );
+    event(
+        &mut a,
+        Event::Error {
+            text: "halted".into(),
+        },
+    );
+    assert!(render(&mut a, 120, 40).1.contains("Context limit reached"));
+    assert_eq!(a.outgoing.len(), 2)
+}
+
+#[test]
+fn quoted_shape_delimiters_and_edge_labels() {
+    let source = r#"flowchart TD
+    A["Reader [batch]"]
+    B[("Store (schema.rs:20-45)")]
+    C[("Queue (producer UNVERIFIED)")]
+    A -->|"insert (writes.rs:7)"| B
+    C -.->|"topic | retry"| A
+    B --> C"#;
+    let graph = crate::diagram::Graph::parse("mermaid", source).unwrap();
+    assert_eq!(graph.nodes[1].kind, "database");
+    assert_eq!(graph.nodes[1].label, "Store (schema.rs:20-45)");
+    assert_eq!(graph.edges[0].label, "insert (writes.rs:7)");
+    assert_eq!(graph.edges[1].label, "topic | retry");
+    assert_eq!(graph.edges[1].status, "unverified");
+    for bad in [
+        r#"A[("oops]"#,
+        r#"A[("oops"]"#,
+        r#"A -->|"oops| B"#,
+        r#"A[("ok")] click B"#,
+    ] {
+        assert!(crate::diagram::Graph::parse("mermaid", &format!("flowchart TD\n{bad}")).is_none());
+    }
+}
+
+#[test]
+fn tall_saved_diagram_uses_inline_layout() {
+    let edges = (0..14)
+        .map(|n| format!("T{n} --> T{}", n + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        "flowchart TD\nT0[(\"Events (source.rs:10)\")]\n{edges}\nT14 -.->|\"{}\"| T0\n",
+        "long edge label ".repeat(8)
+    );
+    let mut a = app();
+    a.event(Packet {
+        v: 1,
+        id: None,
+        event: Event::History {
+            messages: vec![Message {
+                user: false,
+                reason: None,
+                text: format!("```mermaid\n{source}```"),
+            }],
+        },
+    });
+    render(&mut a, 100, 30);
+    key(&mut a, F(9));
+    let view = render(&mut a, 100, 30).1;
+    assert!(
+        view.contains("15 components · 15 connections")
+            && view.contains("┌")
+            && !view.contains("Preview ·"),
+        "{view}"
+    );
+    assert_eq!(
+        a.chat
+            .cache
+            .iter()
+            .flat_map(|r| &r.prefix.spans)
+            .filter(|s| s.style.bg == Some(CODE) && s.content.starts_with('┌'))
+            .count(),
+        15
+    );
+    local(&mut a, "/diagram copy");
+    assert_eq!(clipboard_text(&mut a), source);
 }

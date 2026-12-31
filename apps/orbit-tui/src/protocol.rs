@@ -47,6 +47,9 @@ pub struct Recovery {
 #[derive(Debug, Default, Deserialize, Clone)]
 #[serde(default)]
 pub struct Usage {
+    pub upcoming: Option<u64>,
+    pub reserved: Option<u64>,
+    pub previous: Option<u64>,
     pub input: Option<u64>,
     pub output: Option<u64>,
     pub cached: Option<u64>,
@@ -77,6 +80,7 @@ pub struct Session {
 }
 #[derive(Debug, Deserialize)]
 pub struct Message {
+    pub reason: Option<String>,
     pub user: bool,
     pub text: String,
 }
@@ -98,6 +102,17 @@ pub struct WebDiagnostics {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    Metric {
+        metric: Box<crate::analytics::Metric>,
+    },
+    Outcome {
+        status: String,
+        #[serde(default)]
+        coverage: Vec<(String, String)>,
+    },
+    Phase {
+        label: String,
+    },
     Diagnostics {
         provider: String,
         model: String,

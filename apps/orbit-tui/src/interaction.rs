@@ -32,8 +32,15 @@ pub struct Find {
 #[derive(Default)]
 pub struct Preview {
     pub choices: Vec<(String, usize)>,
+    ends: Vec<usize>,
+    pub x: usize,
+    pub marked: Option<(usize, usize)>,
+    source: Vec<String>,
     pub index: usize,
-    pub rows: Vec<Row>,
+    highlighted: std::collections::HashMap<usize, Row>,
+    pub opened: bool,
+    max_width: usize,
+    warning: Option<&'static str>,
     pub top: usize,
     pub link: Option<String>,
 }
@@ -124,7 +131,11 @@ impl App {
                 .unwrap_or_else(|_| s.into())
         };
         details.push(format!("{} in · {} out{cost}", short(input), short(output)));
-        let mut text = format!("✓ Completed in {time}");
+        let mut text = match self.outcome.as_str() {
+            "partial" => format!("◐ Partial · Execution finished in {time}"),
+            "unverified" => format!("? Verification incomplete · Execution finished in {time}"),
+            _ => format!("✓ Completed in {time} · execution"),
+        };
         if !changes.is_empty() {
             text.push_str(&format!(" · {}", changes.trim_end_matches([' ', '·'])))
         }
@@ -149,16 +160,123 @@ impl App {
         if let Some((used, capacity)) = self.usage.used.zip(self.usage.capacity) {
             extra.push(format!("Last context {used}/{capacity}"));
         }
+        if !self.coverage.is_empty() {
+            text.push_str(" · Review coverage (Tab)");
+            for (name, status) in &self.coverage {
+                let icon = match status.as_str() {
+                    "verified" => "✓",
+                    "partial" => "◐",
+                    "skipped" => "○",
+                    _ => "?",
+                };
+                extra.push(format!("{icon} {}", clean(name)))
+            }
+        }
         self.chat.summary(text, extra.join(" · "))
     }
     pub fn pointer(&mut self, m: MouseEvent) {
         if !self.mouse.capture {
             return;
         }
+        if self.permission.is_none() && self.panel.is_some() {
+            if matches!(m.kind, ScrollUp | ScrollDown) {
+                let down = m.kind == ScrollDown;
+                if matches!(self.panel, Some(crate::panels::Panel::Outline(_)))
+                    && self.width >= 116
+                    && (m.column as usize) < self.width - 36
+                {
+                    self.chat.scroll.move_by(if down { 3 } else { -3 });
+                    if let Some(crate::panels::Panel::Outline(mut o)) = self.panel.take() {
+                        o.sync(self);
+                        self.panel = Some(crate::panels::Panel::Outline(o))
+                    }
+                } else {
+                    let code = match (m.modifiers.contains(M::SHIFT), down) {
+                        (true, true) => Right,
+                        (true, false) => Left,
+                        (false, true) => Down,
+                        _ => Up,
+                    };
+                    self.panel_key(KeyEvent::new(code, M::NONE))
+                }
+            }
+            return;
+        }
+        if self.permission.is_none()
+            && let Some(p) = &mut self.preview
+            && !p.source.is_empty()
+            && m.row >= 4
+        {
+            let j = (p.top + (m.row - 4) as usize).min(p.source.len() - 1);
+            match m.kind {
+                Press(Button) => p.marked = Some((j, j)),
+                Drag(Button) => {
+                    if let Some(r) = &mut p.marked {
+                        r.1 = j
+                    }
+                }
+                _ => {}
+            }
+        }
+        let area = self.edit.area;
+        let inside = area.contains((m.column, m.row).into());
+        if self.permission.is_none()
+            && self.view == View::Main
+            && self.preview.is_none()
+            && self.find.is_none()
+        {
+            if matches!(m.kind, Release(Button)) {
+                self.edit.dragging = false
+            }
+            if self.menu.is_empty()
+                && (inside || self.edit.expanded)
+                && matches!(m.kind, ScrollDown | ScrollUp)
+            {
+                self.edit.scroll(
+                    if m.kind == ScrollDown {
+                        self.mouse.speed
+                    } else {
+                        -self.mouse.speed
+                    },
+                    self.width,
+                );
+                return;
+            }
+            if inside
+                && (matches!(m.kind, Press(Button))
+                    || self.edit.dragging && matches!(m.kind, Drag(Button)))
+            {
+                self.chat.focus = None;
+                self.chat.selection = None;
+                self.drag = None;
+                self.drag_edge = None;
+                let l = self.edit.layout(self.width);
+                let y = self.edit.top + (m.row - area.y) as usize;
+                self.edit.follow();
+                self.edit
+                    .place(&l, y, m.column.saturating_sub(area.x + 3) as usize);
+                if matches!(m.kind, Press(Button)) {
+                    self.edit.anchor = Some(self.edit.pos);
+                    self.edit.dragging = true
+                }
+                self.filter();
+                return;
+            }
+            if self.edit.expanded && self.menu.is_empty() {
+                return;
+            }
+        }
         if matches!(m.kind, ScrollDown | ScrollUp) {
-            if let Some(p) = &mut self.preview {
+            if self.permission.is_none()
+                && let Some(p) = &mut self.preview
+            {
                 p.move_by(if m.kind == ScrollDown { 3 } else { -3 })
-            } else {
+            } else if self.permission.is_some()
+                || self.view != View::Main
+                || self.welcome()
+                || !self.menu.is_empty()
+                || self.conversation_area.contains((m.column, m.row).into())
+            {
                 self.wheel(m.kind)
             }
             return;
@@ -189,17 +307,50 @@ impl App {
                 self.drag = None;
                 self.drag_edge = None;
                 self.chat.selection = None;
+                self.edit.anchor = None;
                 if edge != 0 {
                     return;
                 }
                 let Some(v) = self.chat.cache.get(row) else {
                     return;
                 };
+                if let Some(t) = self.chat.original(v.block)
+                    && v.parts.is_empty()
+                {
+                    if v.action.is_some() {
+                        self.chat.prompt_toggle(v.block);
+                        return;
+                    }
+                    if v.prefix.to_string().contains("USER") {
+                        let d = self.width + 4 - x.min(self.width + 4);
+                        if d <= 4 {
+                            self.edit.reuse(t);
+                            self.chat.focus = None;
+                            self.edit.expanded = true;
+                            self.menu.clear()
+                        } else if d <= 12 {
+                            self.edit.reuse(t);
+                            self.chat.focus = None;
+                            self.filter()
+                        } else if d <= 19 {
+                            self.copy_text(t.into())
+                        } else {
+                            self.chat.prompt_toggle(v.block)
+                        }
+                        return;
+                    }
+                }
                 if let Some(id) = v.action {
                     if v.copy.is_some_and(|c| x >= c)
                         && let Kind::Header { source, .. } = &self.chat.docs[id.0].lines[id.1].kind
                     {
                         self.copy_text(source.clone());
+                        return;
+                    }
+                    if x >= 4
+                        && matches!(&self.chat.docs[id.0].lines[id.1].kind,Kind::Header{lang,..} if matches!(lang.as_str(),"mermaid"|"orbit-diagram"))
+                    {
+                        self.diagram("/diagram", Some(id));
                         return;
                     }
                     if x < 4 || v.parts.is_empty() {
@@ -231,6 +382,29 @@ impl App {
             Drag(Button) | Release(Button) => {
                 self.drag_edge = (edge != 0 && self.drag.is_some() && m.kind == Drag(Button))
                     .then_some((edge, x));
+                if m.kind == Release(Button)
+                    && edge == 0
+                    && self.chat.selection.is_none()
+                    && let Some(v) = self.chat.cache.get(row)
+                    && let Some(hit) = v.hit(&self.chat.docs[v.block].lines, x)
+                    && Some(hit) == self.drag
+                {
+                    self.drag = None;
+                    let (b, j, k) = hit.0;
+                    let l = &self.chat.docs[b].lines[j];
+                    if let Some(m) = FILE
+                        .find_iter(&l.text)
+                        .find(|m| m.range().contains(&k) && m.as_str().contains(':'))
+                    {
+                        let t = m.as_str().to_owned();
+                        self.reference(Some(&t));
+                        return;
+                    }
+                    if matches!(l.kind, Kind::Cell { .. }) {
+                        self.table_view(Some((b, j)));
+                        return;
+                    }
+                }
                 self.extend(row, x);
                 if m.kind == Release(Button) {
                     self.drag = None
@@ -252,7 +426,13 @@ impl App {
     }
     pub fn auto_scroll(&mut self) {
         if let Some((d, x)) = self.drag_edge {
-            if self.permission.is_some() || self.drag.is_none() || self.view != View::Main {
+            if self.permission.is_some()
+                || self.panel.is_some()
+                || self.edit.expanded
+                || self.preview.is_some()
+                || self.drag.is_none()
+                || self.view != View::Main
+            {
                 self.drag_edge = None;
                 return;
             }
@@ -324,6 +504,12 @@ impl App {
             return false;
         }
         if self.preview.is_some() {
+            if ctrl
+                && k.code == Char('c')
+                && self.preview.as_ref().is_some_and(|p| p.marked.is_some())
+            {
+                return self.preview_key(KeyEvent::new(Char('y'), M::NONE), false);
+            }
             if ctrl && k.code == Char('c') {
                 return false;
             }
@@ -398,8 +584,9 @@ impl App {
         }
         match k.code {
             Char('f') if ctrl => self.begin_find(),
+            F(11) => self.outline(),
             F(3) => self.references(),
-            F(4) => {
+            F(5) => {
                 self.chat.numbers = !self.chat.numbers;
                 self.chat.invalidate(0)
             }
@@ -408,6 +595,13 @@ impl App {
                     self.navigate_document(true, false)
                 }
             }
+            Char('p' | 'n') if alt => {
+                self.edit.key(
+                    KeyEvent::new(if k.code == Char('p') { Up } else { Down }, M::ALT),
+                    self.width.max(1),
+                );
+                self.filter()
+            }
             Up | Down if alt => self.chat.jump(k.code == Down, true),
             Home if alt => self.chat.jump(false, false),
             Right if alt => self.navigate_document(true, true),
@@ -415,6 +609,22 @@ impl App {
                 let id = self.chat.focus.unwrap();
                 match k.code {
                     Esc => self.chat.focus = None,
+                    Enter if matches!(&self.chat.docs[id.0].lines[id.1].kind,Kind::Header{lang,..} if matches!(lang.as_str(),"mermaid"|"orbit-diagram")) => {
+                        self.diagram("/diagram", Some(id))
+                    }
+                    Char(' ') | Enter if self.chat.original(id.0).is_some() => {
+                        self.chat.prompt_toggle(id.0)
+                    }
+                    Char('r' | 'e' | 'y') if self.chat.original(id.0).is_some() => {
+                        let t = self.chat.original(id.0).unwrap().to_owned();
+                        if k.code == Char('y') {
+                            self.copy_text(t)
+                        } else {
+                            self.edit.reuse(&t);
+                            self.edit.expanded = k.code == Char('e');
+                            self.chat.focus = None
+                        }
+                    }
                     Up | Down => self.navigate_document(k.code == Down, false),
                     Left | Right if shift => {
                         self.chat.folds.clear();
@@ -443,6 +653,9 @@ impl App {
         true
     }
     fn references(&mut self) {
+        self.reference(None)
+    }
+    fn reference(&mut self, clicked: Option<&str>) {
         let mut p = Preview::default();
         let mut seen = std::collections::HashSet::new();
         for v in self
@@ -458,12 +671,19 @@ impl App {
                     .find_iter(line)
                     .filter(|m| m.start() < part.bytes.end && m.end() > part.bytes.start)
                 {
-                    let (path, line) = m
-                        .as_str()
-                        .rsplit_once(':')
-                        .map_or((m.as_str(), 1), |(path, n)| (path, n.parse().unwrap_or(1)));
+                    if clicked.is_some_and(|v| v != m.as_str()) {
+                        continue;
+                    }
+                    let (path, range) = m.as_str().rsplit_once(':').unwrap_or((m.as_str(), "1"));
+                    let (start, end) = range.split_once('-').unwrap_or((range, range));
+                    let (Ok(line), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>()) else {
+                        continue;
+                    };
+                    if line == 0 || end < line {
+                        continue;
+                    }
                     let path = path.strip_prefix("./").unwrap_or(path);
-                    if !seen.insert((path, line)) {
+                    if !seen.insert((path, line, end)) {
                         continue;
                     }
                     let suffix = format!("/{path}");
@@ -472,6 +692,7 @@ impl App {
                         .iter()
                         .filter(|f| *f == path || f.ends_with(&suffix))
                     {
+                        p.ends.push(end);
                         p.choices.push((file.clone(), line))
                     }
                 }
@@ -480,10 +701,15 @@ impl App {
         if p.choices.is_empty() {
             self.notify("No indexed file references in view")
         } else {
-            self.preview = Some(p)
+            let open = clicked.is_some() && p.choices.len() == 1;
+            self.preview = Some(p);
+            if open {
+                self.preview_key(KeyEvent::new(Enter, M::NONE), false);
+            }
         }
     }
     fn preview_key(&mut self, k: KeyEvent, copy: bool) -> bool {
+        let idle = !self.busy() && !self.demo;
         let p = self.preview.as_mut().unwrap();
         let (path, line_number) = p.choices[p.index].clone();
         if copy {
@@ -492,11 +718,25 @@ impl App {
         }
         match k.code {
             Esc => self.preview = None,
+            Left => p.x = p.x.saturating_sub(6),
+            Right => p.x = (p.x + 6).min(p.max_width.saturating_sub(1)),
+            Char('y') if !p.source.is_empty() => {
+                let (a, b) = p.marked.unwrap_or((line_number - 1, p.ends[p.index] - 1));
+                if let Some(rows) = p.source.get(a.min(b)..=a.max(b)) {
+                    let text = rows.join("\n");
+                    self.copy_text(text)
+                }
+            }
+            Char('e') if idle && p.link.is_some() => {
+                self.external = read_workspace(&path).map(|v| v.1)
+            }
+            Char('e') => self.notify("Editor requires an idle local session and a valid preview"),
             Up => p.move_by(-1),
             Down => p.move_by(1),
             PageUp => p.move_by(-(self.page as isize)),
             PageDown => p.move_by(self.page as isize),
-            Enter if p.rows.is_empty() => {
+            Enter if !p.opened => {
+                p.opened = true;
                 let text = if self.demo {
                     Some(crate::demo::SOURCE.into())
                 } else {
@@ -506,30 +746,30 @@ impl App {
                     })
                 };
                 if let Some(text) = text {
-                    let lang = path.rsplit('.').next().unwrap_or("");
-                    for (i, t) in clean(&text).lines().enumerate() {
-                        if i + 1 == line_number {
-                            p.top = p.rows.len().saturating_sub(4)
-                        }
-                        for part in
-                            crate::conversation::wrap(t, self.width.saturating_sub(6).max(4))
-                        {
-                            let mut r = line(format!("{:>6}  ", i + 1), MUTED);
-                            r.spans.extend(crate::syntax::highlight(&part, lang).spans);
-                            if i + 1 == line_number {
-                                r = r.bg(SELECT)
-                            }
-                            p.rows.push(r)
-                        }
+                    p.source = crate::protocol::plain(&text)
+                        .lines()
+                        .map(str::to_owned)
+                        .collect();
+                    p.max_width = p
+                        .source
+                        .iter()
+                        .map(|s| s.graphemes(true).map(crate::layout::width).sum::<usize>())
+                        .max()
+                        .unwrap_or(0)
+                        + 8;
+                    let end = p.ends[p.index];
+                    p.top = (line_number - 1).min(p.source.len()).saturating_sub(4);
+                    if end > p.source.len() {
+                        self.flash = Some((
+                            "Range outside current file · source may have changed".into(),
+                            Instant::now() + Duration::from_secs(4),
+                        ))
                     }
-                    if p.rows.is_empty() {
-                        p.rows.push(line("Empty file", MUTED))
+                    if p.source.is_empty() {
+                        p.warning = Some("Empty file")
                     }
                 } else {
-                    p.rows.push(line(
-                        "Preview unavailable · blocked, binary or over 1 MiB",
-                        WARN,
-                    ))
+                    p.warning = Some("Preview unavailable · missing, blocked, binary or over 1 MiB")
                 }
             }
             _ => {}
@@ -538,14 +778,51 @@ impl App {
     }
 }
 impl Preview {
+    pub fn rows(&mut self, count: usize) -> Vec<Row> {
+        if let Some(warning) = self.warning {
+            return vec![line(warning, WARN)];
+        }
+        if self.highlighted.len() > 1024 {
+            self.highlighted.clear()
+        }
+        let (path, start) = &self.choices[self.index];
+        let end = self.ends[self.index];
+        let lang = path.rsplit('.').next().unwrap_or("");
+        (self.top..self.source.len())
+            .take(count)
+            .map(|i| {
+                let r = self.highlighted.entry(i).or_insert_with(|| {
+                    let mut r = line(format!("{:>6}  ", i + 1), MUTED);
+                    r.spans
+                        .extend(crate::syntax::highlight(&clean(&self.source[i]), lang).spans);
+                    if (*start..=end).contains(&(i + 1)) {
+                        r = r.bg(SELECT)
+                    }
+                    r
+                });
+                let row = crate::panels::slice(r, self.x);
+                if self
+                    .marked
+                    .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&i))
+                {
+                    row.bg(BRAND).fg(BG)
+                } else {
+                    row
+                }
+            })
+            .collect()
+    }
     pub fn move_by(&mut self, d: isize) {
-        if self.rows.is_empty() {
+        if !self.opened {
             self.index = self
                 .index
                 .saturating_add_signed(d)
                 .min(self.choices.len() - 1)
         } else {
-            self.top = self.top.saturating_add_signed(d).min(self.rows.len() - 1)
+            self.top = self
+                .top
+                .saturating_add_signed(d)
+                .min(self.source.len().saturating_sub(1))
         }
     }
 }

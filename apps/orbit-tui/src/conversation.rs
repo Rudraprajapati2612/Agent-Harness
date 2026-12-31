@@ -125,6 +125,8 @@ pub struct Conversation {
     pub scroll: ConversationScroll,
     pub expanded: bool,
     pub numbers: bool,
+    activity: std::collections::BTreeMap<usize, usize>,
+    open_prompts: BTreeSet<usize>,
     pub mode: Mode,
     pub prose: usize,
     pub selection: Option<Selection>,
@@ -160,6 +162,18 @@ impl Conversation {
         self.expanded = !self.expanded;
         self.invalidate(0)
     }
+    pub fn original(&self, i: usize) -> Option<&str> {
+        match self.blocks.get(i)? {
+            Block::User(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn prompt_toggle(&mut self, i: usize) {
+        if !self.open_prompts.insert(i) {
+            self.open_prompts.remove(&i);
+        }
+        self.invalidate(i)
+    }
     pub fn user(&mut self, text: String) {
         self.add(Block::User(plain(&text)))
     }
@@ -184,6 +198,64 @@ impl Conversation {
                 body: text,
                 literal,
             })
+        }
+    }
+    // Only collapse short planning sentences at a real tool boundary. Any
+    // substantive content, mixed messages and unrecognized forms stay visible.
+    pub fn progress(&mut self, message: &str) {
+        static PLAN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)^(?:I['’]ll|I will|Let me|I['’]m going to) (?:start by |continue |now )?(?:read|inspect|map|check|explore|trace|review|verify|search|record)(?:ing)? [\w /-]{1,110}\.?$").unwrap()
+        });
+        if let Some(Block::Text {
+            id,
+            body,
+            literal: false,
+        }) = self.blocks.last()
+            && id == message
+            && PLAN.is_match(body.trim())
+            && !body.to_lowercase().split_whitespace().any(|v| {
+                matches!(
+                    v,
+                    "failure"
+                        | "failed"
+                        | "error"
+                        | "warning"
+                        | "risk"
+                        | "missing"
+                        | "permission"
+                        | "but"
+                        | "because"
+                        | "denied"
+                        | "unsafe"
+                )
+            })
+        {
+            let i = self.blocks.len() - 1;
+            self.activity.insert(i, 1);
+            self.invalidate(i)
+        }
+    }
+    pub fn group_activity(&mut self) {
+        let start = self
+            .blocks
+            .iter()
+            .rposition(|v| matches!(v, Block::User(_)))
+            .map_or(0, |i| i + 1);
+        let mut items = vec![];
+        for i in start..self.blocks.len() {
+            if self.activity.contains_key(&i)
+                || matches!(&self.blocks[i],Block::Tools(v) if v.iter().all(|t|t.explore()&&matches!(t.result,Some((true,_)))))
+            {
+                items.push(i)
+            }
+        }
+        if items.len() > 1 {
+            let first = items[0];
+            let count = items.len();
+            for i in items {
+                self.activity.insert(i, if i == first { count } else { 0 });
+            }
+            self.invalidate(first)
         }
     }
     pub fn tool(&mut self, id: String, op: String, target: String) {
@@ -393,7 +465,8 @@ impl Conversation {
             Block::Notice(t, c) => *d = Document::literal(t, *c),
             Block::Summary(t, extra) => {
                 *d = Document::literal(t, SECOND);
-                d.lines[0].spans = line(&d.lines[0].text, OK);
+                d.lines[0].spans =
+                    line(&d.lines[0].text, if t.starts_with('✓') { OK } else { WARN });
                 if !extra.is_empty() {
                     d.lines
                         .push(Logical::new(Kind::Literal, line(extra, MUTED)))
@@ -478,12 +551,31 @@ impl Conversation {
         let dense = matches!(self.mode, Mode::Compact | Mode::Focus);
         let search = self.query.is_some();
         let add = |r| Visual::decoration(i, r);
+        if !search
+            && !self.expanded
+            && let Some(count) = self.activity.get(&i)
+        {
+            if *count > 0 {
+                rows.push(add(line(
+                    format!("  ▸ Activity · {count} updates · Tab to expand"),
+                    SECOND,
+                )))
+            }
+            for l in lines {
+                l.visible = false
+            }
+            return;
+        }
         if first == 0 {
             if !rows.is_empty() && !dense {
                 rows.push(add(Row::default()))
             }
             match b {
-                Block::User(_) => rows.push(add(line("│ USER", BRAND).bold())),
+                Block::User(_) => rows.push(add(pair(
+                    line("│ USER", BRAND).bold(),
+                    line("Copy · Reuse · Edit", SECOND),
+                    w,
+                ))),
                 Block::Text { literal: false, .. } if !dense => {
                     rows.push(add(line("  ORBIT", MUTED).bold()))
                 }
@@ -535,6 +627,7 @@ impl Conversation {
                 _ => 132,
             }),
         };
+        let body_start = rows.len();
         let mut hide = None;
         let mut skip_code = false;
         let mut number = 0usize;
@@ -561,11 +654,12 @@ impl Conversation {
             }
             l.visible = hide.is_none() && !skip_code;
             if matches!(b, Block::Summary(..)) && !search {
-                l.visible = match self.mode {
-                    Mode::Focus | Mode::Compact => j == 0,
-                    Mode::Normal => j <= 1,
-                    Mode::Verbose => true,
-                }
+                l.visible = self.expanded
+                    || match self.mode {
+                        Mode::Focus | Mode::Compact => j == 0,
+                        Mode::Normal => j <= 1,
+                        Mode::Verbose => true,
+                    }
             }
             if !l.visible {
                 j += 1;
@@ -594,6 +688,85 @@ impl Conversation {
                     source,
                     complete,
                 } => {
+                    if *complete && matches!(lang.as_str(), "mermaid" | "orbit-diagram") && !search
+                    {
+                        let mut header = add(Row::default());
+                        header.action = Some(id);
+                        header.copy = Some(w.saturating_sub(4));
+                        if let Some((g, d)) = &l.graph {
+                            skip_code = true;
+                            header.prefix = pair(
+                                line(
+                                    format!(
+                                        "  {arrow} Architecture · {} component{} · {} connection{}",
+                                        g.nodes.len(),
+                                        if g.nodes.len() == 1 { "" } else { "s" },
+                                        g.edges.len(),
+                                        if g.edges.len() == 1 { "" } else { "s" }
+                                    ),
+                                    BRAND,
+                                ),
+                                line("Open · Copy", CYAN),
+                                w,
+                            )
+                            .bg(SURFACE);
+                            rows.push(header);
+                            if !closed {
+                                if d.rows[..d.graph_height].iter().any(|r| r.width() > w)
+                                    || d.graph_height > 160
+                                {
+                                    rows.push(add(line(
+                                        format!(
+                                            "  Preview · {} of {} edges · /diagram for full layout",
+                                            g.edges.len().min(12),
+                                            g.edges.len()
+                                        ),
+                                        SECOND,
+                                    )));
+                                    if g.edges.is_empty() {
+                                        for n in &g.nodes {
+                                            rows.push(add(line(&n.label, CYAN)))
+                                        }
+                                    }
+                                    for row in g.relations(None).iter().take(12) {
+                                        rows.extend(
+                                            wrap(&row.to_string(), w)
+                                                .into_iter()
+                                                .map(|t| add(line(t, SECOND))),
+                                        )
+                                    }
+                                } else {
+                                    rows.extend(d.rows[..d.graph_height].iter().cloned().map(add));
+                                    for key in &d.rows[d.graph_height..] {
+                                        if key.width() <= w {
+                                            rows.push(add(key.clone()))
+                                        } else {
+                                            let color = key
+                                                .spans
+                                                .first()
+                                                .and_then(|s| s.style.fg)
+                                                .unwrap_or(SECOND);
+                                            rows.extend(
+                                                wrap(&key.to_string(), w)
+                                                    .into_iter()
+                                                    .map(|t| add(line(t, color))),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            header.prefix = pair(
+                                line(format!("  {arrow} Unsupported diagram · source"), WARN),
+                                line("Open · Copy", CYAN),
+                                w,
+                            );
+                            rows.push(header);
+                            skip_code = closed;
+                        }
+                        j += 1;
+                        continue;
+                    }
                     skip_code = closed;
                     number = 0;
                     let label = format!(
@@ -689,6 +862,28 @@ impl Conversation {
                 }
             }
             j += 1;
+        }
+        if matches!(b, Block::User(_)) && !search && rows.len() - body_start > 8 {
+            let n = rows.len() - body_start - 5;
+            let open = self.open_prompts.contains(&i);
+            if !open {
+                rows.truncate(body_start + 5);
+                if let Some(last) = rows.last().and_then(|v| v.parts.last()) {
+                    for l in lines.iter_mut().skip(last.line + 1) {
+                        l.visible = false
+                    }
+                }
+            }
+            let mut r = add(line(
+                if open {
+                    "  ▾ Collapse prompt".into()
+                } else {
+                    format!("  ▸ Show full prompt · {n} more rows")
+                },
+                CYAN,
+            ));
+            r.action = Some((i, 0));
+            rows.push(r);
         }
     }
     pub fn rows(&mut self, w: usize, h: usize, spinner: &str) -> Vec<Row> {

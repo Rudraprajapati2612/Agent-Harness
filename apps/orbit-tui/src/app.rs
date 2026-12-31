@@ -35,19 +35,32 @@ pub struct Permission {
     pub visible: Option<Instant>,
     pub sent: bool,
 }
-pub const COMMANDS: [(&str, &str); 28] = [
+pub const COMMANDS: [(&str, &str); 38] = [
+    ("/editor", "Expand draft · F4"),
+    ("/outline", "Response headings · F11"),
+    ("/diagram", "Explore architecture"),
+    ("/diagram copy", "Copy latest diagram"),
+    ("/diagram source", "Latest diagram source"),
+    ("/diagram export", "Export latest diagram"),
+    (
+        "/diagram export mermaid",
+        "Convert latest JSON graph to Mermaid",
+    ),
+    ("/table", "Focus latest table"),
     ("/help", "Keyboard shortcuts"),
     ("/model", "Show selected model"),
     ("/mode", "Change execution mode"),
     ("/context", "Inspect context usage"),
     ("/compact", "Automatic only"),
     ("/cost", "Session expenditure"),
+    ("/trace", "Inspect request telemetry"),
     ("/stats", "View efficiency analytics"),
     ("/memory", "Session notes"),
     ("/diff", "Review file changes"),
     ("/resume", "Resume previous session"),
     ("/clear", "Clear visible conversation"),
     ("/copy", "Latest response as plain text"),
+    ("/continue", "Draft follow-up · sending uses tokens"),
     ("/copy markdown", "Original Markdown including tables"),
     ("/copy code", "Last complete code block"),
     ("/copy code 2", "Numbered block · change 2 to any index"),
@@ -95,6 +108,10 @@ impl Default for Mouse {
 
 #[derive(Default)]
 pub struct App {
+    pub outcome: String,
+    pub coverage: Vec<(String, String)>,
+    pub external: Option<std::path::PathBuf>,
+    pub panel: Option<crate::panels::Panel>,
     pub flash: Option<(String, Instant)>,
     pub drag_edge: Option<(isize, usize)>,
     pub drag: Option<Selection>,
@@ -105,10 +122,12 @@ pub struct App {
     pub baseline: Usage,
     pub mouse: Mouse,
     pub hide_scrollbar: bool,
+    pub analytics: crate::analytics::Analytics,
     pub stats_scroll: ViewScroll,
     pub help_scroll: ViewScroll,
     pub notes_scroll: ViewScroll,
     pub permission_scroll: ViewScroll,
+    pub conversation_area: ratatui::layout::Rect,
     pub menu_height: usize,
     pub copies: Copies,
     pub clipboard: Option<Action>,
@@ -138,6 +157,7 @@ pub struct App {
     pub outgoing: Vec<Command>,
     pub quit: bool,
     pub started: Option<Instant>,
+    pub phase: Option<(String, Instant)>,
     pub banner: String,
     pub page: usize,
     pub width: usize,
@@ -169,10 +189,13 @@ impl App {
             self.queue.push_back(text);
             return;
         }
+        self.outcome.clear();
+        self.coverage.clear();
         self.baseline = self.usage.clone();
         self.copies.start(&text);
         self.request += 1;
         self.started = Some(Instant::now());
+        self.phase = None;
         self.execution = Execution::Working;
         self.chat.user(text.clone());
         self.outgoing.push(Command::Submit {
@@ -192,6 +215,30 @@ impl App {
         }
         match p.event {
             Event::Diagnostics { .. } => {}
+            Event::Metric { metric } => {
+                if metric.stop == "tool_use" {
+                    self.chat.progress(&metric.message)
+                }
+                if metric.before.is_some() {
+                    self.notify("✓ Context checkpoint prepared")
+                } else if let Some(n @ 1..) = metric.compacted {
+                    self.notify(&format!("✓ Compacted {n} exchanges"))
+                }
+                self.analytics.push(*metric)
+            }
+            Event::Outcome { status, coverage } => {
+                self.outcome = status;
+                self.coverage = coverage
+            }
+            Event::Phase { label } => {
+                let label = clean(&label);
+                let start = self
+                    .phase
+                    .as_ref()
+                    .filter(|(old, _)| old.split(" · ").next() == label.split(" · ").next())
+                    .map_or_else(Instant::now, |(_, t)| *t);
+                self.phase = Some((label, start));
+            }
             Event::Ready {
                 model,
                 mode,
@@ -205,8 +252,10 @@ impl App {
                 self.recent = 0
             }
             Event::History { messages } => {
+                self.analytics = Default::default();
                 self.copies = Copies::default();
                 self.chat.reset();
+                self.panel = None;
                 self.find = None;
                 self.preview = None;
                 self.drag = None;
@@ -217,7 +266,18 @@ impl App {
                         self.chat.user(m.text)
                     } else {
                         self.copies.completed(&m.text);
-                        self.chat.delta(i.to_string(), m.text)
+                        self.chat.delta(i.to_string(), m.text);
+                        if let Some(r) = m.reason {
+                            self.chat.notice(
+                                if r == "max_tokens" {
+                                    "◐ Partial · Output limit reached"
+                                } else {
+                                    "◐ Partial · Context limit reached"
+                                }
+                                .into(),
+                                WARN,
+                            )
+                        }
                     }
                 }
                 self.view = View::Main;
@@ -282,31 +342,48 @@ impl App {
                 self.permission = None;
                 match end {
                     Event::Done { summary } => {
+                        self.chat.group_activity();
                         self.copies.finish();
                         self.completion(&summary)
                     }
                     Event::Cancelled => {
-                        self.chat.notice("Cancelled".into(), WARN);
+                        self.analytics.terminal("Cancelled");
+                        self.chat.notice("⊘ Cancelled".into(), WARN);
                         self.queue.clear()
                     }
                     Event::Error { text } => {
                         self.copies.error = plain(&text);
-                        let state = if text.contains("max_tokens") {
-                            "Output limit reached"
-                        } else if text.contains("context_budget") {
-                            "Context limit reached"
+                        let state = if self.outcome == "max_tokens"
+                            || text.starts_with("Agent stopped · max_tokens")
+                        {
+                            "◐ Partial · ! Output limit reached"
+                        } else if self.outcome == "context_budget"
+                            || text.starts_with("Agent stopped · context_budget")
+                        {
+                            "◐ Partial · ! Context limit reached"
                         } else if text.contains("AI Credits") {
                             "Provider error"
                         } else if text.contains("Agent stopped") {
                             "Incomplete response"
                         } else {
-                            "Failed"
+                            "✗ Failed"
                         };
-                        self.chat.notice(format!("{state} · {text}"), FAIL);
+                        self.analytics.terminal(state);
+                        let partial = state.starts_with('◐');
+                        let hint = if partial {
+                            " · /continue drafts a paid follow-up"
+                        } else {
+                            ""
+                        };
+                        self.chat.notice(
+                            format!("{state} · {text}{hint}"),
+                            if partial { WARN } else { FAIL },
+                        );
                         self.queue.clear()
                     }
                     _ => unreachable!(),
                 }
+                self.phase = None;
                 self.execution = Execution::Idle;
                 if let Some(text) = self.queue.pop_front() {
                     self.submit(text)
@@ -326,7 +403,8 @@ impl App {
         self.selected = 0;
         self.mention = None;
         let prefix = &self.edit.text[..self.edit.pos];
-        if prefix.starts_with('/')
+        if !self.edit.expanded
+            && prefix.starts_with('/')
             && !prefix.contains('\n')
             && self.edit.pos == self.edit.text.len()
         {
@@ -357,6 +435,18 @@ impl App {
     fn command(&mut self, name: &str) {
         self.menu.clear();
         match name {
+            "/continue" => {
+                self.edit.insert("Continue the preceding investigation from the last verified finding. Identify remaining gaps.");
+                self.notify("Enter sends a new request and consumes tokens")
+            }
+            "/outline" => self.outline(),
+            "/diagram"
+            | "/diagram source"
+            | "/diagram copy"
+            | "/diagram export"
+            | "/diagram export mermaid" => self.diagram(name, None),
+            "/table" => self.table_view(None),
+            "/editor" => self.edit.expanded = true,
             "/find" => self.begin_find(),
             "/view compact" | "/view normal" | "/view focus" | "/view verbose" => {
                 use crate::conversation::Mode;
@@ -417,7 +507,17 @@ impl App {
             "/mouse" => self.toggle_mouse(),
             "/help" => self.view = View::Help,
             "/diff" => self.view = View::Diff,
-            "/stats" | "/cost" | "/context" => self.view = View::Stats,
+            "/stats" | "/cost" | "/context" | "/trace" => {
+                self.view = View::Stats;
+                self.analytics.tab = match name {
+                    "/trace" => 5,
+                    "/context" => 2,
+                    _ => 0,
+                };
+                self.analytics.index = 0;
+                self.analytics.open = false;
+                self.stats_scroll = ViewScroll::default()
+            }
             "/memory" => self.view = View::Memory,
             "/resume" if !self.busy() => self.view = View::History,
             "/clear" if !self.busy() => {
@@ -440,7 +540,7 @@ impl App {
         }
     }
     pub fn paste(&mut self, text: &str) {
-        if self.permission.is_none() && self.view == View::Main {
+        if self.panel.is_none() && self.permission.is_none() && self.view == View::Main {
             if self.find.is_some() {
                 let mut query = self.chat.query.clone().unwrap_or_default();
                 query.push_str(plain(text).lines().next().unwrap_or(""));
@@ -484,6 +584,7 @@ impl App {
         }
         match self.view {
             View::Diff => self.diff.scroll(delta),
+            View::Stats if self.analytics.selectable() => self.analytics.move_by(delta),
             View::Stats => self.stats_scroll.move_by(delta),
             View::Help => self.help_scroll.move_by(delta),
             View::Memory => self.notes_scroll.move_by(delta),
@@ -510,10 +611,89 @@ impl App {
 
     pub fn key(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(M::CONTROL);
+        if self.permission.is_none() && self.panel.is_some() && !(ctrl && k.code == Char('d')) {
+            self.panel_key(k);
+            return;
+        }
+        if self.permission.is_none()
+            && self.view == View::Stats
+            && self.analytics.key(k.code, &mut self.stats_scroll)
+        {
+            return;
+        }
         if ctrl && k.modifiers.contains(M::SHIFT) {
             return;
         }
-        if self.permission.is_none() && self.local_key(k) {
+        if self.permission.is_none()
+            && self.view == View::Main
+            && self.preview.is_none()
+            && self.find.is_none()
+            && self.chat.focus.is_none()
+        {
+            if k.code == F(4) || self.edit.expanded && ctrl && k.code == Char('s') {
+                self.menu.clear();
+                self.edit.expanded = !self.edit.expanded;
+                self.edit.follow();
+                return;
+            }
+            if ctrl
+                && matches!(k.code, Char('c' | 'x'))
+                && let Some(r) = self.edit.selection()
+            {
+                self.copy_text(self.edit.text[r].into());
+                if k.code == Char('x') {
+                    self.edit.insert("");
+                    self.filter()
+                }
+                return;
+            }
+            if self.edit.expanded {
+                match k.code {
+                    Char('s') if k.modifiers == M::ALT => {
+                        if !self.edit.text.trim().is_empty()
+                            && self.queue.len() < 16
+                            && self.execution != Execution::Offline
+                        {
+                            self.menu.clear();
+                            self.edit.expanded = false;
+                            let value = self.edit.take(true);
+                            self.chat.scroll.follow();
+                            self.submit(value)
+                        }
+                        return;
+                    }
+                    PageUp | PageDown if self.menu.is_empty() => {
+                        let d = self.edit.area.height as isize;
+                        self.edit
+                            .scroll(if k.code == PageUp { -d } else { d }, self.width);
+                        return;
+                    }
+                    Home | End if ctrl => {
+                        self.edit.anchor = None;
+                        self.edit.pos = if k.code == Home {
+                            0
+                        } else {
+                            self.edit.text.len()
+                        };
+                        self.edit.follow();
+                        return;
+                    }
+                    Up | Down if ctrl => {
+                        self.edit
+                            .scroll(if k.code == Up { -1 } else { 1 }, self.width);
+                        return;
+                    }
+                    Esc | Enter | Up | Down | Tab | Insert => {}
+                    Char('d' | 'c') if ctrl => {}
+                    _ => {
+                        self.edit.key(k, self.width.max(1));
+                        self.filter();
+                        return;
+                    }
+                }
+            }
+        }
+        if self.permission.is_none() && !self.edit.expanded && self.local_key(k) {
             return;
         }
         if k.modifiers == M::CONTROL && matches!(k.code, Char('c' | 'd')) {
@@ -608,8 +788,9 @@ impl App {
             self.diff.key(k.code);
             return;
         }
-        let recent = self.view == View::History
-            || (self.view == View::Main && self.welcome() && self.edit.text.is_empty());
+        let recent = !self.edit.expanded
+            && (self.view == View::History
+                || (self.view == View::Main && self.welcome() && self.edit.text.is_empty()));
         if recent && !self.sessions.is_empty() {
             let len = self.sessions.len();
             if matches!(k.code, Up | Down) {
@@ -658,8 +839,7 @@ impl App {
                     let name = self.menu[self.selected].0.clone();
                     self.menu.clear();
                     if let Some(i) = self.mention.take() {
-                        self.edit.text.drain(i..self.edit.pos);
-                        self.edit.pos = i;
+                        self.edit.anchor = Some(i);
                         self.edit.insert(&format!("@{name} "));
                     } else {
                         self.edit.take(false);
@@ -675,6 +855,9 @@ impl App {
             }
         }
         match k.code {
+            Esc if self.edit.expanded => self.edit.expanded = false,
+            Enter if self.edit.expanded => self.edit.insert("\n"),
+            Tab if self.edit.expanded => self.edit.insert("\t"),
             Insert if k.modifiers == M::SHIFT => self.clipboard = Some(Action::Paste),
             Char('?') if self.edit.text.is_empty() => self.command("/help"),
             Char('r') if ctrl => self.command("/resume"),
@@ -697,10 +880,13 @@ impl App {
                 self.picking_recent = false;
             }
             Enter if k.modifiers.is_empty() => {
+                if self.execution == Execution::Offline && !self.edit.text.starts_with('/') {
+                    return;
+                }
                 if self.edit.text.is_empty() && self.demo {
                     self.edit.insert(crate::demo::PROMPT)
                 }
-                if self.edit.text.starts_with('/') {
+                if self.edit.text.starts_with('/') && !self.edit.text.contains('\n') {
                     let name = self.edit.take(false);
                     self.command(&name)
                 } else if !self.edit.text.trim().is_empty() {

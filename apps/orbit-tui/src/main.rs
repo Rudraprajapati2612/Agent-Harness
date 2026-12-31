@@ -1,15 +1,18 @@
 mod agent;
+mod analytics;
 mod app;
 mod art;
 mod auth;
 mod clipboard;
 mod conversation;
 mod demo;
+mod diagram;
 mod diff;
 mod document;
 mod editor;
 mod interaction;
 mod layout;
+mod panels;
 mod protocol;
 mod syntax;
 mod theme;
@@ -88,6 +91,7 @@ async fn main() -> io::Result<()> {
     }
     let mut long = false;
     let mut markdown = false;
+    let mut fixture = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -111,7 +115,10 @@ async fn main() -> io::Result<()> {
                 match args.next().as_deref() {
                     Some("markdown") => markdown = true,
                     Some("long-conversation") => long = true,
-                    _ => return Err(io::Error::other("Expected markdown or long-conversation")),
+                    Some(name @ ("long-prompt" | "diagrams" | "architecture" | "analytics")) => {
+                        fixture = Some(name.to_string())
+                    }
+                    _ => return Err(io::Error::other("Unknown scenario · see orbit --help")),
                 }
             }
             "--demo" => a.demo = true,
@@ -126,7 +133,7 @@ async fn main() -> io::Result<()> {
             }
             _ => {
                 println!(
-                    "orbit [--demo | --demo-empty] [--no-animations] [--mouse | --no-mouse] [--scroll-rows N] [--no-scrollbar] [--version]\norbit --demo --scenario markdown|long-conversation\norbit auth login|status|logout\norbit doctor"
+                    "orbit [--demo | --demo-empty] [--no-animations] [--mouse | --no-mouse] [--scroll-rows N] [--no-scrollbar] [--version]\norbit --demo --scenario markdown|long-conversation|long-prompt|architecture|diagrams|analytics\norbit auth login|status|logout\norbit doctor"
                 );
                 return Ok(());
             }
@@ -139,7 +146,9 @@ async fn main() -> io::Result<()> {
     let demo = a.demo;
     let worker = if demo {
         demo::initialize(&mut a, empty);
-        if markdown {
+        if let Some(name) = fixture {
+            demo::fixture(&mut a, &name)
+        } else if markdown {
             a.paste(demo::MARKDOWN);
             a.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         } else if long {
@@ -213,6 +222,27 @@ async fn main() -> io::Result<()> {
                     Event::Mouse(m) => a.pointer(m),
                     _ => {}
                 }
+            }
+        }
+        if let Some(path) = a.external.take()
+            && a.permission.is_none()
+            && !a.busy()
+            && !demo
+        {
+            if let Some(editor) = env::var_os("VISUAL").or_else(|| env::var_os("EDITOR")) {
+                drop(Guard);
+                let result = std::process::Command::new(editor).arg(path).status();
+                enable_raw_mode()?;
+                execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
+                if mouse {
+                    enable_mouse()?
+                }
+                terminal.clear()?;
+                if !result.is_ok_and(|v| v.success()) {
+                    a.notify("Editor failed · set VISUAL to an executable path")
+                }
+            } else {
+                a.notify("Set VISUAL or EDITOR first")
             }
         }
         if mouse != a.mouse.capture {

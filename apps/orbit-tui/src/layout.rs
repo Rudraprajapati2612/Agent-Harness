@@ -239,6 +239,9 @@ pub fn table(
                 if top + i == rows.len() {
                     rows.push(Visual::decoration(block, Row::default()))
                 }
+                if r % 2 == 1 {
+                    rows[top + i].prefix = Row::default().bg(SURFACE)
+                }
                 rows[top + i].parts.push(Piece {
                     x,
                     line: start + r * cols + j,

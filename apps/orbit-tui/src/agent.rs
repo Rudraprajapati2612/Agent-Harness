@@ -1,7 +1,7 @@
 use crate::protocol::*;
 use std::{env, path::PathBuf, process::Stdio};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command as Process,
     sync::mpsc::{Receiver, Sender},
     time::{Duration, timeout},
@@ -24,6 +24,7 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) -> Result<(), &'
     let mut child = Process::new("bun")
         .args(["--no-env-file", "--no-install", "--config=/dev/null"])
         .env("ORBIT_CONFIG_DIR", config)
+        .env("ORBIT_UI_EVENTS", "1")
         .env(
             "ORBIT_DEVELOPMENT",
             if cfg!(debug_assertions) { "1" } else { "0" },
@@ -35,10 +36,26 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) -> Result<(), &'
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| "Cannot launch Bun. Install bun and run bun install.")?;
+    // Never forward untrusted stderr bytes, even across chunk boundaries.
+    // Drain concurrently so a full pipe cannot block stdout or cancellation.
+    let mut errors = child.stderr.take().unwrap();
+    let mut drain = tokio::spawn(async move {
+        let mut buf = [0u8; 4096];
+        let mut last = None;
+        while let Ok(n) = errors.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+            if let Some(category) = diagnostic(&buf[..n]) {
+                last = Some(category);
+            }
+        }
+        last
+    });
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
     let result = loop {
@@ -63,7 +80,30 @@ pub async fn run(mut rx: Receiver<Command>, tx: Sender<Packet>) -> Result<(), &'
     if timeout(Duration::from_secs(1), child.wait()).await.is_err() {
         let _ = child.kill().await;
     }
+    let detail = timeout(Duration::from_millis(250), &mut drain).await;
+    drain.abort();
+    if matches!(result,Err(msg) if msg.starts_with("Harness disconnected"))
+        && let Ok(Ok(Some(msg))) = detail
+    {
+        return Err(msg);
+    }
     result
+}
+fn diagnostic(bytes: &[u8]) -> Option<&'static str> {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    if text.contains("context_budget") {
+        Some("Harness context exhausted. Check the context budget and diagnostics.")
+    } else if text.contains("401") || text.contains("403") {
+        Some("Provider rejected access. Check orbit auth status.")
+    } else if text.contains("timeout") || text.contains("econn") {
+        Some("Harness network failure. Check connectivity and retry.")
+    } else if text.contains("cannot find") || text.contains("module not found") {
+        Some("Harness module missing. Run bun install and restart.")
+    } else if text.contains("error") || text.contains("panic") {
+        Some("Harness runtime error. Check Bun and the harness installation.")
+    } else {
+        None
+    }
 }
 pub async fn metadata() -> (String, (usize, usize)) {
     let git = |args: &'static [&'static str]| async move {
@@ -217,5 +257,22 @@ pub async fn diagnose(full: bool) -> std::io::Result<()> {
         Err(std::io::Error::other(format!(
             "Harness disconnected. {msg}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stderr_never_echoes_credentials() {
+        for line in [
+            "Error: API_KEY=private",
+            "401 Authorization: Bearer private",
+            "ECONNRESET private",
+            "context_budget private",
+        ] {
+            assert!(!diagnostic(line.as_bytes()).unwrap().contains("private"));
+        }
+        assert!(diagnostic(b"private").is_none());
     }
 }

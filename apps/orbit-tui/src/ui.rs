@@ -25,16 +25,29 @@ pub fn short(n: Option<u64>) -> String {
 fn cost(v: Option<f64>) -> String {
     v.map_or("N/A".into(), |v| format!("${v:.3}"))
 }
-fn pct(n: Option<u64>, d: Option<u64>) -> Option<u64> {
+pub fn pct(n: Option<u64>, d: Option<u64>) -> Option<u64> {
     Some((n? as f64 * 100. / d.filter(|v| *v > 0)? as f64).round() as u64)
+}
+pub fn context_color(p: Option<u64>) -> Color {
+    match p {
+        Some(95..) => FAIL,
+        Some(80..) => BRAND,
+        Some(60..) => WARN,
+        _ => CYAN,
+    }
 }
 fn status(a: &App, w: usize) -> Row {
     let u = &a.usage;
-    let p = pct(u.used, u.capacity);
+    let p = pct(
+        u.upcoming
+            .map(|v| v.saturating_add(u.reserved.unwrap_or(0)))
+            .or(u.used),
+        u.capacity,
+    );
     let mut r = Row::default();
-    if w >= 58 {
+    if w >= 58 && (u.input.is_some() || u.output.is_some()) {
         r.push_span(s(
-            if w >= 76 {
+            if w >= 76 && u.cost.is_some() {
                 format!("In {}  Out {}  Cost ", short(u.input), short(u.output))
             } else {
                 format!("{}↓ {}↑ ", short(u.input), short(u.output))
@@ -42,25 +55,39 @@ fn status(a: &App, w: usize) -> Row {
             MUTED,
         ))
     }
-    r.push_span(s(cost(u.cost), AMBER));
-    if let Some((size, allowance)) = u.rejected {
+    if u.cost.is_some() {
+        r.push_span(s(cost(u.cost), AMBER));
+    }
+    if let Some(estimate) = u.upcoming {
+        r.push_span(s(
+            format!(
+                "  ctx ~{} + {} reserved ({}%)",
+                short(Some(estimate)),
+                short(u.reserved),
+                num(p)
+            ),
+            context_color(p),
+        ));
+    } else if let Some((size, allowance)) = u.rejected {
         r.push_span(s(format!("  rejected {size}/{allowance}"), FAIL));
-    } else {
+    } else if p.is_some() {
         r.push_span(s(
             if let Some(v) = p
                 && w >= 90
             {
-                let n = (v.min(100) as usize + 5) / 10;
-                format!("  ctx {}{} {v}%", "█".repeat(n), "░".repeat(10 - n))
+                let left = if v >= 80 && w >= 108 {
+                    format!(
+                        " · {} left",
+                        short(u.capacity.zip(u.used).map(|(n, x)| n.saturating_sub(x)))
+                    )
+                } else {
+                    String::new()
+                };
+                format!("  ctx {}/{} {v}%{left}", short(u.used), short(u.capacity))
             } else {
                 format!("  ctx {}%", num(p))
             },
-            match p {
-                Some(95..) => FAIL,
-                Some(80..) => BRAND,
-                Some(60..) => WARN,
-                _ => CYAN,
-            },
+            context_color(p),
         ));
     }
     let mut l = Line::from(s(format!("◎ {}  ", a.mode.to_uppercase()), BRAND).bold());
@@ -170,7 +197,7 @@ fn welcome_rows(a: &App, w: usize, h: usize, t: f64) -> Vec<Row> {
     });
     rows
 }
-fn stats(u: &Usage, w: usize) -> Vec<Row> {
+pub fn stats(u: &Usage, w: usize) -> Vec<Row> {
     let p = pct(u.used, u.capacity);
     let mut rows = vec![pair(
         line("EFFICIENCY ANALYTICS", BRAND).bold(),
@@ -272,6 +299,20 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
             )],
         );
     }
+    if let Some(input) = u.upcoming {
+        groups[2].push(("Next input (est.)", input.to_string()));
+        groups[2].push(("Output reserved", num(u.reserved)));
+        groups[2].push((
+            "Remaining (est.)",
+            num(u.capacity.map(|n| {
+                n.saturating_sub(input)
+                    .saturating_sub(u.reserved.unwrap_or(0))
+            })),
+        ));
+    }
+    if let Some(input) = u.previous {
+        groups[2].push(("Previous input (actual)", input.to_string()));
+    }
     if let Some(reset) = &u.last_reset {
         groups.push(vec![
             ("LAST RECOVERY", String::new()),
@@ -292,11 +333,25 @@ fn stats(u: &Usage, w: usize) -> Vec<Row> {
                 if let Some((label, value)) = g.get(i) {
                     let col = pair(
                         line(*label, if i == 0 { TEXT } else { MUTED }),
-                        line(value, CYAN),
-                        w / cols - 2,
+                        line(
+                            value,
+                            if label.contains("utilization") {
+                                context_color(pct(
+                                    if label.starts_with("Peak") {
+                                        u.peak
+                                    } else {
+                                        u.used
+                                    },
+                                    u.capacity,
+                                ))
+                            } else {
+                                CYAN
+                            },
+                        ),
+                        (w / cols - 2).min(60),
                     );
                     l.spans.extend(col.spans);
-                    l.push_span("  ")
+                    l.push_span(" ".repeat((w / cols).saturating_sub((w / cols - 2).min(60))))
                 } else {
                     l.push_span(" ".repeat(w / cols));
                 }
@@ -370,57 +425,104 @@ fn permission(p: &Permission, workspace: &str, w: usize) -> Vec<Row> {
     }
     rows
 }
-fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
+fn prompt(a: &mut App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
     let layout = a.edit.layout(w - 4);
-    let count = layout.starts.len().min(6).min(h.saturating_sub(8).max(1));
-    let start = layout
-        .y
-        .saturating_sub(count / 2)
-        .min(layout.starts.len() - count);
+    let max = match h {
+        0..=24 => 6,
+        25..=30 => 8,
+        31..=40 => 10,
+        41..=50 => 12,
+        51..=59 => 14,
+        _ => 15,
+    };
+    let count = if a.edit.expanded {
+        h.saturating_sub(6 + a.menu.len().min(7).min(h - 7)).max(1)
+    } else {
+        layout.starts.len().min(max).min(h.saturating_sub(8).max(1))
+    };
+    a.edit.viewport(layout.y, layout.starts.len(), count);
+    let start = a.edit.top;
+    a.edit.area = Rect::new(2, (h - count - 3) as u16, w as u16, count as u16);
     let mut rows = vec![line("─".repeat(w), if a.busy() { BORDER } else { PROMPT })];
     for i in start..start + count {
-        let value = &a.edit.text[layout.starts[i]
-            ..layout
-                .starts
-                .get(i + 1)
-                .copied()
-                .unwrap_or(a.edit.text.len())];
-        let l = if a.edit.text.is_empty() {
-            s(
+        let mut row = line(
+            if i == start { " ❯ " } else { "   " },
+            if a.busy() { MUTED } else { BRAND },
+        )
+        .bg(SURFACE);
+        if a.edit.text.is_empty() && i == 0 {
+            row.push_span(s(
                 if a.busy() {
                     "Agent is executing tools… (queue next instruction or Esc to interrupt)"
                 } else {
                     "What are we building today?"
                 },
                 SECOND,
+            ))
+        } else if let Some(&lo) = layout.starts.get(i) {
+            let hi = layout
+                .starts
+                .get(i + 1)
+                .copied()
+                .unwrap_or(a.edit.text.len());
+            let mut at = lo;
+            let mut push = |end: usize, sel: bool| {
+                if end > at {
+                    let span = s(
+                        a.edit.text[at..end]
+                            .trim_end_matches('\n')
+                            .replace('\t', "    "),
+                        TEXT,
+                    );
+                    row.push_span(if sel { span.bg(SELECT) } else { span });
+                    at = end;
+                }
+            };
+            if let Some(r) = a.edit.selection() {
+                push(r.start.clamp(lo, hi), false);
+                push(r.end.clamp(lo, hi), true)
+            }
+            push(hi, false);
+        }
+        if layout.starts.len() > count {
+            let on = i - start == start * (count - 1) / (layout.starts.len() - count);
+            row = pair(
+                row,
+                line(if on { "┃" } else { "│" }, if on { CYAN } else { BORDER }),
+                w,
+            )
+            .bg(SURFACE)
+        }
+        rows.push(row)
+    }
+    rows.push(if layout.starts.len() > 1 || a.edit.expanded {
+        let (ln, col) = (layout.ln, layout.col);
+        let info = if a.edit.expanded {
+            format!(
+                "{} chars · ~{} tokens",
+                layout.chars,
+                a.edit.text.len().div_ceil(4)
             )
         } else {
-            s(value.trim_end_matches('\n').replace('\t', "    "), TEXT)
+            "F4 Expand".into()
         };
-        rows.push(
-            Line::from(vec![
-                s(
-                    if i == start { " ❯ " } else { "   " },
-                    if a.busy() { MUTED } else { BRAND },
-                ),
-                l,
-            ])
-            .bg(SURFACE),
+        line(
+            format!(
+                " Editing · {} lines · Ln {ln}, Col {col} · {info}",
+                layout.lines
+            ),
+            SECOND,
         )
-    }
-    rows.push(if layout.starts.len() > count {
-        let label = format!(
-            " {}–{} / {} ",
-            start + 1,
-            start + count,
-            layout.starts.len()
-        );
-        pair(rule(w.saturating_sub(label.width())), line(label, MUTED), w)
     } else {
         rule(w)
     });
     rows.push(if let Some((msg, _)) = &a.flash {
         line(msg, if msg.starts_with("✓") { OK } else { WARN }).bold()
+    } else if a.edit.expanded {
+        line(
+            "Enter Newline  F4/Esc/^S Back  Alt+S Send  ^Z/Y Undo/Redo  ^C/X Copy/Cut",
+            SECOND,
+        )
     } else if a.chat.selection.is_some() {
         line("Ctrl+C / Alt+Y Copy · Esc Clear selection", SECOND)
     } else if a.find.is_some() {
@@ -445,7 +547,15 @@ fn prompt(a: &App, w: usize, h: usize) -> (Vec<Row>, usize, usize) {
             SECOND,
         )
     });
-    (rows, layout.x + 3, layout.y - start + 1)
+    (
+        rows,
+        layout.x + 3,
+        if (start..start + count).contains(&layout.y) {
+            layout.y - start + 1
+        } else {
+            0
+        },
+    )
 }
 
 pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
@@ -476,7 +586,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
     );
     paint(f, h - 1, status(a, w));
     let main = a.view == View::Main || a.permission.is_some();
-    let welcome = main && a.welcome() && a.permission.is_none();
+    let welcome = main && a.welcome() && !a.edit.expanded && a.permission.is_none();
     let y = if welcome {
         0
     } else {
@@ -493,8 +603,38 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
         paint(f, 1, rule(w));
         2
     };
+    if a.permission.is_none()
+        && let Some(panel) = &mut a.panel
+    {
+        let wide = w >= 120 && matches!(panel, crate::panels::Panel::Outline(_));
+        let x = if wide { w - 40 } else { 0 };
+        if wide {
+            let rows = a.chat.rows(x - 2, h - y - 1, "⠋");
+            for (i, r) in rows.into_iter().take(h - y - 1).enumerate() {
+                f.render_widget(
+                    Paragraph::new(r),
+                    Rect::new(2, (y + i) as u16, (x - 2) as u16, 1),
+                )
+            }
+        }
+        for (i, row) in panel
+            .rows(&a.chat, w - x, h - y - 1)
+            .into_iter()
+            .take(h - y - 1)
+            .enumerate()
+        {
+            f.render_widget(
+                Paragraph::new(row),
+                Rect::new(x as u16 + 2, (y + i) as u16, (w - x) as u16, 1),
+            )
+        }
+        if let Some((msg, _)) = &a.flash {
+            paint(f, h - 1, line(msg, CYAN))
+        }
+        return;
+    }
     let mut end = h - 1;
-    if main && a.permission.is_none() {
+    if main && a.permission.is_none() && a.preview.is_none() {
         let (rows, x, cy) = prompt(a, w, h);
         end -= rows.len();
         for (i, row) in rows.into_iter().enumerate() {
@@ -517,7 +657,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 end,
                 pair(line(label, TEXT), line(info, CYAN), w).bg(SELECT),
             );
-        } else if a.chat.focus.is_none() && a.preview.is_none() {
+        } else if cy > 0 && a.chat.focus.is_none() && a.preview.is_none() {
             f.set_cursor_position(((x + 2) as u16, (cy + end) as u16));
         }
         let n = a.menu.len().min(7).min(end.saturating_sub(y));
@@ -537,6 +677,9 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 .bg(if on { SELECT } else { SURFACE }),
             )
         }
+    }
+    if main && a.permission.is_none() && a.edit.expanded {
+        return;
     }
     let room = end.saturating_sub(y);
     a.page = room.saturating_sub(2).max(1);
@@ -579,12 +722,12 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
     } else {
         match a.view {
             View::Main if a.preview.is_some() => {
-                let p = a.preview.as_ref().unwrap();
+                let p = a.preview.as_mut().unwrap();
                 let mut r = vec![line(
-                    "References · Enter Preview · Alt+Y Copy path · Esc Return",
+                    "Enter Preview · Drag lines · Y Copy · Alt+Y Path · ←→ Pan · E Editor · Esc",
                     SECOND,
                 )];
-                if p.rows.is_empty() {
+                if !p.opened {
                     for (i, (path, n)) in p
                         .choices
                         .iter()
@@ -596,14 +739,11 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                         r.push(if i == p.index { row.bg(SELECT) } else { row })
                     }
                 } else {
-                    r.push(line(&p.choices[p.index].0, CYAN));
-                    r.extend(
-                        p.rows
-                            .iter()
-                            .skip(p.top)
-                            .take(room.saturating_sub(2))
-                            .cloned(),
-                    )
+                    r.push(line(
+                        format!("{} · current workspace snapshot", p.choices[p.index].0),
+                        CYAN,
+                    ));
+                    r.extend(p.rows(room.saturating_sub(2)));
                 }
                 r
             }
@@ -611,6 +751,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
             View::Main => {
                 let height = room.saturating_sub(if a.busy() { 2 } else { 0 });
                 a.page = height.saturating_sub(2).max(1);
+                a.conversation_area = Rect::new(0, y as u16, area.width, height as u16);
                 let mut r = a.chat.rows(w, height, spinner);
                 let scroll = &a.chat.scroll;
                 if scroll.offset < scroll.max_offset() && a.menu.is_empty() && a.find.is_none() {
@@ -650,7 +791,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 if a.busy() {
                     let tool = a.chat.active();
                     let label = if a.execution == Execution::Cancelling {
-                        "Cancelling"
+                        "Stopping"
                     } else {
                         match tool.map(|t| t.op.as_str()) {
                             Some("Run") if tool.is_some_and(|t| t.target.contains("test")) => {
@@ -665,11 +806,15 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                             Some("Edit") => "Editing files",
                             Some("Create") => "Creating files",
                             Some(_) => "Exploring repository",
-                            None => "Thinking",
+                            None => a
+                                .phase
+                                .as_ref()
+                                .map_or("Thinking", |(label, _)| label.as_str()),
                         }
                     };
                     let secs = tool
                         .map(|t| t.since)
+                        .or(a.phase.as_ref().map(|(_, t)| *t))
                         .or(a.started)
                         .map_or(0., |t| t.elapsed().as_secs_f64());
                     r.push(Row::default());
@@ -688,7 +833,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 }
                 r
             }
-            View::Stats => stats(&a.usage, w),
+            View::Stats => a.analytics.rows(&a.usage, w, room),
             View::History => sessions(a, w, room - 1),
             View::Memory => {
                 let mut r = vec![line("SESSION NOTES · Esc Return", BRAND)];
@@ -704,7 +849,7 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 "KEYBOARD SHORTCUTS",
                 "Enter Submit or queue · Alt+Enter / Ctrl+J New line",
                 "Ctrl+A/E Line start/end · Ctrl+W Delete word · Ctrl+U Clear to start",
-                "↑/↓ Move or history · Tab Expand tools · PgUp/PgDn Scroll",
+                "↑/↓ Move · Alt+P/N History · Tab Expand activity · PgUp/PgDn Scroll",
                 "Ctrl+↑/↓ or F7/F8 One row · Ctrl+Home/End or F9/F10 First/latest",
                 "F6 or /mouse Toggle wheel scrolling and native selection",
                 "Ctrl+R Sessions · Ctrl+G Diff · @ Files · ! Shell · / Commands",
@@ -714,7 +859,21 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
                 "Shift+Insert Paste · Ctrl+Shift+C/V Native terminal copy/paste",
                 "Ctrl+F or /find Search · Enter Next · Shift+Enter Previous · Esc Return",
                 "F2 Document · ↑↓ Sections/code · Space Toggle · Esc Prompt",
-                "F4 Toggle code line numbers · Click a code header to fold",
+                "F4 /editor Expand draft · F5 Code line numbers · Click header to fold",
+                "Shift+arrows Select · Ctrl+C/X Copy/cut · Ctrl+Z/Y Undo/redo",
+                "Expanded · Enter Newline · Esc/F4/Ctrl+S Return · Alt+S Submit",
+                "Expanded · PgUp/Dn Scroll · Ctrl+Home/End First/last · Tab Indent",
+                "F11 /outline · ↑↓ Select · Enter Jump · Space Fold · / Filter",
+                "F2 · Prompt Space Toggle · Y Copy · R Reuse · E Edit · Ctrl+Z Restore",
+                "/diagram · Enter Open · Arrows Pan · Shift+wheel Horizontal",
+                "Tab/Shift+Tab Node · Space Details · +/- Labels/IDs · L Edges",
+                "S Source · Y Copy · E Export · /diagram source | copy | export",
+                "/table · Tab Cell · ←→ Pan · Shift+↑↓ Select · Y Cell · R Rows",
+                "M Markdown · T TSV · F3 Preview · Drag lines · Y Copy · E Editor",
+                "/stats · Tab/Shift+Tab Views · /trace · ↑↓ Select · Enter Details",
+                "Trace · ←→ Scroll details · Tab Analytics · Esc Return",
+                "Diff · Tab/Shift+Tab File · Arrows Pan · Space Fold · Alt+Y Copy",
+                "Permissions · ↑↓ or 1–4 Select · Enter Confirm · Esc Deny",
                 "←/→ Collapse/expand · Shift+←/→ All · Alt+→ Next heading",
                 "Alt+↑/↓ Previous/next user prompt · Alt+Home Response start",
                 "F3 Visible files · ↑↓ Choose · Enter Preview · Alt+Y Path · Esc Return",
@@ -724,12 +883,17 @@ pub fn draw(f: &mut Frame, a: &mut App, time: f64) {
             ]
             .into_iter()
             .map(|s| line(s, SECOND))
+            .chain(
+                COMMANDS
+                    .iter()
+                    .map(|(cmd, desc)| line(format!("{cmd:<20}  {desc}"), CYAN)),
+            )
             .collect(),
             View::Diff => a.diff.rows(w, room),
         }
     };
-    if a.view == View::Diff
-        && !main
+    if (a.view == View::Diff || a.preview.is_some())
+        && a.permission.is_none()
         && let Some((text, _)) = &a.flash
     {
         paint(

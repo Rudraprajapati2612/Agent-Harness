@@ -3,7 +3,7 @@ macro_rules! palette {($($key:ident=$hex:literal),*)=>{$(pub const $key:Color=Co
 palette!(
     BG = 0x101114,
     CODE = 0x191B20,
-    INLINE = 0xE5B890,
+    INLINE = 0xD6B79E,
     KEYWORD = 0xC4A7E7,
     REF = 0x72A8B2,
     SURFACE = 0x17191D,
