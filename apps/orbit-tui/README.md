@@ -2,6 +2,8 @@
 
 Intelligence. Without waste.
 
+See the [editor, diagram and trace guide](UPGRADE.md) and [offline terminal captures](SNAPSHOTS.md).
+
 Orbit is a native Ratatui client for the Bun harness in `apps/anthropic`. It uses the directory where you launch the binary as its workspace. The terminal controls font, line height and glyph coverage. JetBrains Mono with true colour is a good match for the references. No Nerd Font is required.
 
 ## Run from the monorepo
@@ -145,7 +147,13 @@ Only data emitted by the harness can be copied. Some tools report a short result
 | Ctrl+F / Enter / Shift+Enter | Search / next / previous |
 | F2 / Space / Left or Right | Document navigation / toggle / close or open. Shift applies to all. |
 | Alt+Up/Down / Alt+Home / Alt+Right | Previous or next user prompt / response start / next heading |
-| F3 / F4 | File references / toggle code line numbers |
+| F3 / F5 | File references / toggle code line numbers |
+| F4 / F11 | Expand the current draft / navigate the outline |
+| Ctrl+Z/Y / Ctrl+X | Undo or redo an edit / cut selected prompt text |
+| Alt+P/N | Previous or next prompt from local history |
+| Shift+arrows | Select prompt text across visual rows |
+| Enter / Alt+S in expanded editor | Insert newline / submit |
+| Ctrl+S / F4 / Esc in expanded editor | Return with the draft intact |
 | ? | Help with an empty draft |
 | F6 or `/mouse` | Toggle application scrolling and native selection |
 | Ctrl+R | Browse recent sessions. Arrows select and Enter resumes. |
@@ -157,6 +165,15 @@ Only data emitted by the harness can be copied. Some tools report a short result
 Use `/help`, `/stats`, `/context`, `/cost`, `/memory`, `/diff`, `/resume`, `/mode`, `/clear` and `/exit`. The single configured model is shown by `/model`. The harness compacts automatically during request preparation. `/compact` explains that behavior.
 
 ## Offline demo
+
+```sh
+orbit --demo --scenario long-prompt
+orbit --demo --scenario architecture
+orbit --demo --scenario diagrams
+orbit --demo --scenario analytics
+```
+
+Use F4 on the prefilled question. Try F11, F3, `/diagram` and `/table` on the review. The analytics demo opens Overview. Use Tab to cycle views or Esc followed by `/trace` to inspect the fixture events.
 
 Run `orbit --demo --scenario markdown` for a simulated permission review with streamed Markdown, a table, code, a diff, an error and long tool output. Try Ctrl+Home, Ctrl+F, F2, F3 and `/copy code 2`. Clipboard actions in the demo still use the real clipboard.
 
@@ -178,6 +195,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build --release
 python3 tests/terminal_smoke.py
+python3 tests/workflows.py
 python3 tests/integration.py
 cd ../anthropic
 bun run typecheck
