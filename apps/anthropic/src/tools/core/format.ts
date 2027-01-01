@@ -1,3 +1,4 @@
+import { numbered } from "../filesystem/citations";
 import type { ToolExecution } from "./executor";
 import type { ContextConfig } from "../../ContextManager/config";
 import type { Match } from "../../retrieval/repository";
@@ -96,7 +97,7 @@ export function formatResult(r: ToolExecution, c: ContextConfig) {
           ? "; partial, EOF"
           : "; complete") +
       "]\n" +
-      r.content
+      (c.lines || m.lines ? numbered(r.content, f.line) : r.content)
     );
   }
   if (!c.filter) return standardResult(r);

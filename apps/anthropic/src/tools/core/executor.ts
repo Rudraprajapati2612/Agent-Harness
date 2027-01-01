@@ -63,8 +63,10 @@ export async function executeCall(
     "command" in input &&
     typeof input.command === "string" &&
     input.command.startsWith(":orbit-output ");
-  if (name === "write_file" || (name === "run_command" && !recovery))
+  if (name === "write_file" || (name === "run_command" && !recovery)) {
     context.evidence?.invalidate();
+    await context.repository?.refresh();
+  }
   return {
     id,
     name,

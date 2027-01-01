@@ -17,15 +17,22 @@ function searchTool(kind: "files" | "content") {
         .min(1)
         .max(200)
         .regex(/^[^\r\n]+$/),
+      ignoreCase: z.boolean().optional(),
+      exact: z.boolean().optional(),
+      extension: z
+        .string()
+        .regex(/^[a-zA-Z0-9]+$/)
+        .optional(),
       path: z.string().optional(),
       offset: z.number().int().nonnegative().default(0),
       limit: z.number().int().min(1).max(20).default(10),
     }),
-    async execute({ query, path, offset, limit }, context) {
+    async execute({ query, path, offset, limit, ...options }, context) {
       const index =
         context.repository ?? (await RepositoryIndex.create(context.root));
       if (index.root !== (await realpath(context.root)))
         throw new Error("Repository root mismatch");
+      if (context.repository) await index.refresh();
       const scope = path
         ?.replace(/^\.\/?$/, "")
         .replace(/^\.\//, "")
@@ -37,6 +44,7 @@ function searchTool(kind: "files" | "content") {
         query,
         scope,
         context.config?.filter,
+        options,
       )) {
         if (count++ < offset) continue;
         matches.push(hit);
