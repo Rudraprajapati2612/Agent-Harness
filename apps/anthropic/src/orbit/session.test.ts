@@ -250,13 +250,18 @@ test("context rejection reports size, persists safe diagnostics and restores vis
       "diagnostics",
     );
     const files = await Array.fromAsync(new Bun.Glob("*.json").scan(dir));
-    expect(files).toHaveLength(1);
-    const raw = await Bun.file(join(dir, files[0]!)).text();
+    expect(files).toHaveLength(2);
+    const raw = await Bun.file(
+      join(
+        dir,
+        files.find((f) => f.endsWith("-failure.json"))!,
+      ),
+    ).text();
     const failure = JSON.parse(raw);
     expect(failure).toMatchObject({
       guard: "append",
       availableInput: 26880,
-      config: { dynamic: false, diagnostics: false },
+      config: { dynamic: true, diagnostics: true },
       resets: 1,
     });
     expect(failure.components.opaque).toBeGreaterThan(26880);
@@ -320,6 +325,14 @@ test("streamed continuation joins the same message and persists one complete ans
       if (e.type === "done" || e.type === "error") break;
     }
     expect(events.at(-1)?.type).toBe("done");
+    expect(
+      events.some(
+        (e) => e.type === "phase" && e.label.includes("Continuing response 1"),
+      ),
+    ).toBe(true);
+    expect(events.some((e) => e.usage?.upcoming && e.usage.reserved)).toBe(
+      true,
+    );
     const deltas = events.filter((e) => e.type === "delta");
     expect(new Set(deltas.map((e) => e.message)).size).toBe(1);
     const answer = "input.txt:1 partial claim completed.";

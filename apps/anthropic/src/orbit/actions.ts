@@ -241,7 +241,12 @@ export function actions(
       const { status, output, truncated } = await shell(
         root,
         command,
-        signal,
+        context.config
+          ? AbortSignal.any([
+              signal,
+              AbortSignal.timeout(context.config.shellTimeout),
+            ])
+          : signal,
         context.config?.filter,
       );
       return JSON.stringify({

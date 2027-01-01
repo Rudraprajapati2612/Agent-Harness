@@ -1,3 +1,4 @@
+import { contextConfig } from "../ContextManager/config";
 import { createRegistry } from "../tools";
 import { readPublic, timed, WebError } from "../tools/web_search/http";
 import type { WebOptions } from "../tools/web_search/web";
@@ -28,8 +29,8 @@ export function orbitRegistry(external = false, options: WebOptions = {}) {
     web: enabled,
     search: configured,
     local: !external,
-    filter: process.env.ORBIT_FILTER_TOOLS === "1",
-    lines: process.env.ORBIT_LINE_READS === "1",
+    filter: contextConfig().filter,
+    lines: contextConfig().lines,
     memory: !external,
     options: {
       key: process.env.FIRECRAWL_API_KEY,

@@ -1,3 +1,4 @@
+import { cost } from "../agent/policy";
 import { objectives, related } from "../ContextManager/assembler";
 import type { AgentState } from "../agent/state";
 import { homedir } from "node:os";
@@ -23,6 +24,7 @@ interface Dialogue {
   }[];
 }
 interface RequestUsage {
+  diagramFormat?: "mermaid-v1";
   request: number;
   iteration: number;
   capacity: number;
@@ -46,6 +48,9 @@ export function fresh() {
     notes: [] as string[],
     requestUsage: [] as RequestUsage[],
     usage: {
+      upcoming: undefined as number | undefined,
+      reserved: undefined as number | undefined,
+      previous: undefined as number | undefined,
       requests: 0,
       tools: 0,
       seconds: 0,
@@ -166,11 +171,7 @@ export function restoreDialogue(data: Session, state: AgentState) {
     for (let i = previous.length - 2; i >= 0; i -= 2) {
       const user = previous[i]!,
         answer = previous[i + 1]!;
-      if (
-        constraint.test(user.text) ||
-        (i === previous.length - 2 && (follow || answer.incomplete))
-      )
-        continue;
+      if (constraint.test(user.text) || i === previous.length - 2) continue;
       if (!related(state.task, user.text + " " + answer.text))
         previous.splice(i, 2);
     }
@@ -226,6 +227,9 @@ export function account(u: Session["usage"], usage: Anthropic.Usage) {
   const read = usage.cache_read_input_tokens ?? 0,
     write = usage.cache_creation_input_tokens ?? 0;
   const input = usage.input_tokens + read + write;
+  u.previous = input;
+  u.upcoming = undefined;
+  u.reserved = undefined;
   u.used = input + usage.output_tokens;
   if (u.peak !== undefined || u.input === undefined)
     u.peak = Math.max(u.peak ?? 0, u.used);
@@ -233,16 +237,8 @@ export function account(u: Session["usage"], usage: Anthropic.Usage) {
   u.input = (u.input ?? 0) + input;
   u.cached = (u.cached ?? 0) + read;
   u.output = (u.output ?? 0) + usage.output_tokens;
-  const rates = process.env.ORBIT_USD_PER_MTOK?.split(",").map(Number);
-  if (rates?.length === 4 && rates.every((r) => Number.isFinite(r) && r >= 0)) {
-    u.cost =
-      (u.cost ?? 0) +
-      [usage.input_tokens, usage.output_tokens, read, write].reduce(
-        (sum, n, i) => sum + n * rates[i]!,
-        0,
-      ) /
-        1e6;
-  }
+  const estimate = cost(usage.input_tokens, usage.output_tokens, read, write);
+  if (estimate !== undefined) u.cost = (u.cost ?? 0) + estimate;
 }
 export function recordUsage(
   session: Session,
@@ -305,7 +301,7 @@ export class Store {
     const dir = join(this.dir, "diagnostics");
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await writeFile(
-      join(dir, crypto.randomUUID() + ".json"),
+      join(dir, crypto.randomUUID() + "-failure.json"),
       JSON.stringify(failure),
       { flag: "wx", mode: 0o600 },
     );
