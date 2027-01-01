@@ -25,7 +25,7 @@ Submitted prompts over eight visual rows show five rows and an exact remaining-r
 
 ### Diagram contract
 
-For matching diagram, flowchart, system-design and component-relationship requests, the Bun adapter adds a short instruction to the existing system content during measurement and transmission. It requests a single fenced Mermaid graph. The adapter records `mermaid-v1` in request usage and trace metadata. Set `ORBIT_DIAGRAMS=0` to disable the hint and retain prior formatting. Ordinary requests have no extra instruction. The standalone benchmark runner is unchanged. No extra model call, diagram repair call, remote renderer or tool permission is involved.
+For matching diagram, flowchart, system-design and component-relationship requests, the Bun adapter adds a short instruction to the existing system content during measurement and transmission. It requests a compact, top-down Mermaid flowchart with details in prose. The adapter records `mermaid-v2` in request usage and trace metadata. Set `ORBIT_DIAGRAMS=0` to disable the hint and retain prior formatting. Ordinary requests have no extra instruction. The standalone benchmark runner is unchanged. No extra model call, diagram repair call, remote renderer or tool permission is involved.
 
 ```mermaid
 flowchart TD
@@ -35,7 +35,24 @@ flowchart TD
     C -.-> E[Worker]
 ```
 
-The restricted parser accepts a first line of `flowchart TD`, `flowchart TB` or `flowchart LR`. Use one statement per line, optional trailing semicolon, ASCII identifiers starting with a letter or underscore, and optional double-quoted node and edge labels that can contain shape delimiters. Supported declarations are bare identifiers, rectangles, database cylinders, decisions in braces, double brackets and double parentheses. Orbit displays the last two as external systems. Edges can chain, use `-->` or `-.->`, and carry a pipe-delimited label after the arrow. A bare ID can be defined later. Conflicting explicit definitions fall back to source. Dashed edges denote uncertain relationships. Solid edges show what the input asserts and carry no independent verification guarantee.
+The restricted parser accepts `flowchart` or `graph` with `TD`, `TB` or `LR`. It skips whole-line `%%` comments. Use one statement per line, optional trailing semicolon, ASCII identifiers starting with a letter or underscore, and optional double-quoted node and edge labels that can contain shape delimiters. Supported declarations are bare identifiers, rectangles, rounded rectangles, stadiums, database cylinders, decisions in braces, double brackets and double parentheses. Orbit displays the last two as external systems. Edges can chain, use `-->`, `==>` or `-.->`, and carry a pipe-delimited label after the arrow or text between the arrow halves. Thick arrows render as solid arrows. A bare ID can be defined later. Conflicting explicit definitions fall back to source. Dashed edges denote uncertain relationships. Solid edges show what the input asserts and carry no independent verification guarantee.
+
+Mermaid labels accept `<br>`, `<br/>` and `<br />` for line breaks. Node boxes honor these breaks and relationship keys use spaces. Subgraphs appear as a group key below the drawing. Nested groups show their parent, and the outer direction controls layout. An arrow to a subgraph ID gets a separate group endpoint. Copy and export preserve the original Mermaid source.
+
+A request for a sequence diagram selects `sequence-v1` guidance for that turn. Use a Mermaid block like this one.
+
+```mermaid
+sequenceDiagram
+    actor C as Client
+    participant G as Gateway
+    participant D as Database
+    C->>G: Submit request
+    G->>D: Look up record
+    D-->>G: Result
+    G-->>C: Response
+```
+
+Sequence diagrams show participants in declaration or first-use order, with numbered messages, self-calls and dashed replies. A dashed sequence arrow preserves the source line style and carries no verification status. Notes and control blocks appear as annotations. Activation markers do not draw activation bars. Narrow terminals use participant IDs with a key, then an ordered message list if the lifelines cannot fit. Open `/diagram` to select a diagram from any turn and pan across the full sequence.
 
 Alternatively use one fenced `orbit-diagram` block.
 
@@ -45,11 +62,11 @@ Alternatively use one fenced `orbit-diagram` block.
 
 JSON requires version 1, direction, nodes with unique IDs and labels, and edges with declared endpoints. Node type, technology, status and source ranges are optional. Edge labels and statuses are optional. Source metadata is descriptive and never triggers file access. Use service, database, cache, queue, external or frontend for semantic colors. Failed and warning statuses override normal node colors. Exporting original JSON retains metadata. Converted Mermaid omits metadata and only supports representable labels.
 
-Both formats use the same graph. Parsing is limited to 32 KiB, 64 nodes, 96 edges and 256 bytes per validated field. The parser uses the existing regex and Serde dependencies. A general graph library would still require terminal-specific routing. No new runtime or build dependency was added. Unsupported syntax, directives, subgraphs, missing endpoints and malformed graphs show a warning and the original sanitized source. Orbit never evaluates diagram text, links, HTML or scripts.
+Both formats use the same graph. Parsing is limited to 32 KiB, 64 nodes, 96 edges and 256 bytes per validated field. The parser uses the existing regex and Serde dependencies. A general graph library would still require terminal-specific routing. No new runtime or build dependency was added. Unsupported syntax, directives, unbalanced groups, missing endpoints and malformed graphs show a warning and the original sanitized source. Orbit never evaluates diagram text, links, HTML or scripts.
 
 Nodes are assigned deterministic ranks using remaining incoming edges with declaration order as a tie-break. Cycles are broken for rank assignment only. Widths use display cells. Labels wrap at 22 cells. Each rank has separate slots for nodes and outgoing tracks. Branches share a trunk, incoming edges meet at the destination port, and self, backward and skipping links use exterior lanes. LR swaps the flow and cross axes. A direction mask chooses each junction glyph. Short isolated vertical labels sit beside the edge. Other labels appear in the relationship key. Dense paths may share tracks or cross. Use L for exact adjacency.
 
-The layout falls back to a node and edge list above 120,000 cells, 2,000 columns or 1,600 rows. Inline diagrams wider than the available width or longer than 160 graph rows show a labeled preview of up to twelve relationships. Long relationship keys wrap separately from graph rows. Open the viewer for the whole graph. Completed document blocks cache the graph and drawing across scrolling and width changes. Focus and detail changes can rebuild the bounded drawing. Export uses exclusive file creation in the launch directory and refuses existing names. Export and external editing are disabled in demos.
+The layout falls back to a node and edge list above 120,000 cells, 2,000 columns or 1,600 rows. If the drawing exceeds the terminal width or 160 graph rows, Orbit tries compact boxes with an ID key in both orientations. If neither fits, the inline preview lists up to twelve relationships. Long relationship keys wrap separately from graph rows. Open the viewer for the whole graph. Completed document blocks cache the graph and drawing across scrolling and width changes. Focus and detail changes can rebuild the bounded drawing. Export uses exclusive file creation in the launch directory and refuses existing names. Export and external editing are disabled in demos.
 
 ### Reading, activity and completion
 
@@ -134,7 +151,7 @@ The six requested reference screenshots were unavailable in the session and work
 |---|---|---|---|
 | Prompt scrolling and editor | Implemented | 100/1,000-line input, large paste, wheel routing, cursor follow, Unicode, resize, selection, cut, undo, redo, history and exact submission. PTY covers F4 and paste. | Check terminal-specific Alt, Ctrl+J and mouse reports. No external draft editor or on-disk draft storage. |
 | Submitted prompts | Implemented | Fold counts, mouse expansion, original copy, reuse, undo and editing | Check preferred density. Restore a displaced draft with undo before submission. |
-| Diagram guidance and validation | Implemented subset | Offline SDK format flag, directed, labeled and dashed edges, JSON, invalid input, limits, duplicates and cycles | Review model adherence on real projects. No general Mermaid grammar, HTML directives or subgraphs. |
+| Diagram guidance and validation | Implemented subset | Offline SDK format flag, directed, labeled and dashed edges, JSON, invalid input, limits, duplicates and cycles | Review model adherence on real projects. Subgraphs use a key. General Mermaid syntax and HTML directives remain unsupported. |
 | Diagram layout and navigation | Implemented with fallback | TD, TB, LR, Unicode, branches, self-links, disconnected components, repeatability, pan, focus, source, conversion and PTY export collision | Inspect dense crossings and glyph coverage. Layout uses a shared box size. No proof of optimal routing. |
 | Activity and outcomes | Implemented where supported | Tool-boundary folding, expansion, final text, coverage fixture, context cutoff, cancellation, session and permission tests | Some repetitive prose stays visible. The live harness has no structured section-by-section review coverage. |
 | Outline and temporary views | Implemented | Heading jump, fold, focus, Esc, permission priority, wide and narrow buffers | Reopen for newly streamed headings. Check F11 interception. |

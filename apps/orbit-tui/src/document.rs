@@ -207,6 +207,13 @@ impl Document {
                 depth += 1
             }
             let style = *styles.last().unwrap();
+            let inline = matches!(e, Event::Code(_));
+            let e = if matches!(&e, Event::InlineHtml(t) if matches!(t.to_ascii_lowercase().as_str(), "<br>" | "<br/>" | "<br />"))
+            {
+                Event::HardBreak
+            } else {
+                e
+            };
             match e {
                 Event::Start(tag) => {
                     let mut next = style;
@@ -269,7 +276,8 @@ impl Document {
                                         })
                                     });
                                     (
-                                        plain(info.split_whitespace().next().unwrap_or("text")),
+                                        plain(info.split_whitespace().next().unwrap_or("text"))
+                                            .to_ascii_lowercase(),
                                         closed,
                                     )
                                 }
@@ -355,16 +363,19 @@ impl Document {
                     }
                 }
                 Event::Text(t) if code.is_some() => source.push_str(&t),
+                Event::HardBreak | Event::SoftBreak => {
+                    if table.is_some() {
+                        current.push("\n", style)
+                    } else {
+                        flush(&mut current, &mut self.lines);
+                        current.prefix = "│ ".repeat(quote) + &"  ".repeat(lists.len());
+                    }
+                }
                 Event::Text(t) | Event::Html(t) | Event::InlineHtml(t) | Event::Code(t) => {
                     if quote > 0 && current.prefix.is_empty() {
                         current.prefix = "│ ".repeat(quote)
                     }
                     let t = plain(&t);
-                    if table.is_some() && matches!(t.as_str(), "<br>" | "<br/>" | "<br />") {
-                        current.push("\n", style);
-                        continue;
-                    }
-                    let inline = raw[range.clone()].starts_with('`');
                     let style = if inline {
                         style.fg(INLINE).bg(CODE)
                     } else {
@@ -375,14 +386,6 @@ impl Document {
                             flush(&mut current, &mut self.lines)
                         }
                         current.inline(v, style)
-                    }
-                }
-                Event::HardBreak | Event::SoftBreak => {
-                    if table.is_some() {
-                        current.push("\n", style)
-                    } else {
-                        flush(&mut current, &mut self.lines);
-                        current.prefix = "  ".repeat(lists.len());
                     }
                 }
                 Event::TaskListMarker(on) => {

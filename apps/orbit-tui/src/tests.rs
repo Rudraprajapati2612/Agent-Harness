@@ -1493,7 +1493,7 @@ fn scenario_buffers() {
         snapshot(&mut a, "picker", "Choose");
         key(&mut a, Up);
         key(&mut a, Enter);
-        snapshot(&mut a, "fallback", "sequenceDiagram");
+        snapshot(&mut a, "fallback", "classDiagram");
         let mut a = app();
         demo::fixture(&mut a, "analytics");
         snapshot(&mut a, "overview", "Input tokens");
@@ -1720,4 +1720,221 @@ fn tall_saved_diagram_uses_inline_layout() {
     );
     local(&mut a, "/diagram copy");
     assert_eq!(clipboard_text(&mut a), source);
+}
+
+#[test]
+fn streamed_architecture_with_groups_breaks_and_narrow_layout() {
+    let source = r#"flowchart LR
+  FE["Frontend / web<br/>(not read)"] -->|HTTP + Bearer JWT| GW
+  subgraph Gateway ["apps/api-gateway (Bun + Elysia)"]
+    GW["index.ts :3000<br/>routes/*.ts"]
+    AUTH["plugins/auth.ts<br />JWT verify + user lookup"]
+  end
+  GW --> AUTH
+  AUTH -->|"prisma.user.findUnique"| PG[(Postgres)]
+  GW -->|"gRPC insecure<br/>default localhost:50051"| US
+  subgraph UserSvc ["apps/user-services"]
+    US["gRPC UserService :50051<br>Register, Login, ValidateToken, GetUser"]
+  end
+  US -->|Prisma| PG
+  OS["OrderService.ts"] --> ME
+  subgraph ME ["apps/matching-engine (Rust)"]
+    MEG["gRPC MatchingEngine"] --> OB["in-memory DashMap"]
+  end
+"#;
+    let mut a = app();
+    a.request = 1;
+    let raw = format!("## Architecture\n\n```Mermaid\n{source}");
+    for chunk in raw.split_inclusive('\n') {
+        a.chat.delta("graph".into(), chunk.into());
+    }
+    render(&mut a, 80, 30);
+    assert!(
+        a.chat
+            .docs
+            .last()
+            .unwrap()
+            .lines
+            .iter()
+            .all(|l| l.graph.is_none())
+    );
+    a.chat.delta("graph".into(), "```\n\n**Data flow**".into());
+    a.chat.finish();
+    render(&mut a, 80, 30);
+    let (g, _) = a
+        .chat
+        .docs
+        .last()
+        .unwrap()
+        .lines
+        .iter()
+        .find_map(|l| l.graph.as_ref())
+        .unwrap();
+    assert_eq!(g.nodes.len(), 9);
+    assert_eq!(g.edges.len(), 7);
+    assert_eq!(g.nodes[1].label, "index.ts :3000\nroutes/*.ts");
+    assert_eq!(g.edges[3].label, "gRPC insecure default localhost:50051");
+    assert_eq!(g.edges[5].to, "ME");
+    for width in [80, 200, 100] {
+        render(&mut a, width, 30);
+        let rows = a
+            .chat
+            .cache
+            .iter()
+            .map(|r| r.prefix.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rows.contains("┌")
+                && rows.contains("apps/api-gateway")
+                && rows.contains("apps/matching-engine"),
+            "{rows}"
+        );
+        assert!(
+            !rows.contains("Unsupported") && !rows.contains("<br") && !rows.contains("Preview ·")
+        );
+    }
+    local(&mut a, "/diagram copy");
+    assert_eq!(clipboard_text(&mut a), source);
+}
+
+#[test]
+fn mermaid_group_validation_and_literal_markdown_breaks() {
+    use crate::{diagram::Graph, document::Document};
+    let src = "%% overview\ngraph TB;\nsubgraph Services\ndirection LR\nsubgraph Workers\napi-gw(Start)-->Q([Queue])\nend\nend";
+    assert_eq!(
+        Graph::parse("mermaid", src).unwrap().edges[0].from,
+        "api-gw"
+    );
+    let g = Graph::parse(
+        "mermaid",
+        "flowchart TD\nA -- writes --> B -. retry .-> C ==> D",
+    )
+    .unwrap();
+    assert_eq!(g.edges[0].label, "writes");
+    assert_eq!(g.edges[1].status, "unverified");
+    for invalid in [
+        "end\nA",
+        "subgraph X\nA",
+        "A[<br/>]",
+        "A[x<br onclick=bad>y]",
+        "%%{init: {}}%%\nA",
+        "subgraph X[<script>]\nA\nend",
+    ] {
+        assert!(
+            Graph::parse("mermaid", &format!("flowchart TD\n{invalid}")).is_none(),
+            "{invalid}"
+        );
+    }
+    let d = Document::markdown(
+        "> alpha<BR />beta\n\n|Example|Value|\n|---|---|\n|`<br/>`|x<br>y|\n\n~~~text\na<br/>b\n~~~",
+    );
+    assert!(d.text().contains("│ alpha\n│ beta"), "{}", d.text());
+    assert!(d.text().contains("<br/>\tx\ny"), "{}", d.text());
+    assert_eq!(d.codes(), ["a<br/>b\n"]);
+}
+
+#[test]
+fn sequence_after_architecture_in_same_chat() {
+    let source = "sequenceDiagram
+    actor C as Client
+    participant GW as API gateway
+    participant DB as Database
+    autonumber
+    C->>GW: POST /orders
+    GW->>+DB: read key:order
+    DB-->>-GW: found
+    GW->>GW: validate
+    alt success
+      GW-->>C: accepted
+    else failed
+      Note over GW,C: retry
+      GW-->>C: rejected
+    end
+";
+    let mut a = app();
+    a.request = 1;
+    a.chat.delta(
+        "first".into(),
+        "```mermaid\nflowchart TD\nC --> GW\n```".into(),
+    );
+    a.chat.finish();
+    render(&mut a, 100, 30);
+    a.chat.user("Explain with a sequence diagram".into());
+    for chunk in format!("```mermaid\n{source}```").split_inclusive('\n') {
+        a.chat.delta("second".into(), chunk.into());
+        render(&mut a, 100, 30);
+    }
+    a.chat.finish();
+    for width in [80, 100, 200] {
+        render(&mut a, width, 30);
+        let output = a
+            .chat
+            .cache
+            .iter()
+            .map(|v| v.prefix.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for expected in [
+            "Architecture · 2 components",
+            "Sequence · 3 participants · 6 messages",
+            "POST /orders",
+            "read key:order",
+            "┄",
+            "◀",
+            "▶",
+            "┘",
+            "retry",
+            "rejected",
+        ] {
+            assert!(output.contains(expected), "{expected} missing in {output}");
+        }
+        assert!(output.find("accepted") < output.find("rejected"));
+        assert!(!output.contains("unverified"));
+    }
+    local(&mut a, "/diagram copy");
+    assert_eq!(clipboard_text(&mut a), source);
+    local(&mut a, "/diagram");
+    let picker = render(&mut a, 100, 30).1;
+    assert!(
+        picker.contains("Architecture") && picker.contains("Sequence"),
+        "{picker}"
+    );
+    key(&mut a, Enter);
+    assert!(render(&mut a, 100, 30).1.contains("Sequence  2/2"));
+    key(&mut a, Char('s'));
+    assert!(render(&mut a, 100, 30).1.contains("sequenceDiagram"));
+    key(&mut a, Esc);
+    local(&mut a, "/diagram");
+    key(&mut a, Up);
+    key(&mut a, Enter);
+    assert!(render(&mut a, 100, 30).1.contains("Architecture  1/2"));
+}
+
+#[test]
+fn sequence_boundaries_and_narrow_terminal() {
+    use crate::diagram::Graph;
+    for invalid in [
+        "A->>B",
+        "A->>B: <script>",
+        "A->>B: call\nend",
+        "loop retry\nA->>B: call",
+        "participant A as x\nparticipant A as y\nA->>B: call",
+        &"A->>B: call\n".repeat(97),
+    ] {
+        assert!(Graph::parse("mermaid", &format!("sequenceDiagram\n{invalid}")).is_none());
+    }
+    let graph = Graph::parse(
+        "mermaid",
+        &format!(
+            "sequenceDiagram\n{}B-->>A: done",
+            "A->>B: data<br>行\n".repeat(17)
+        ),
+    )
+    .unwrap();
+    for w in [32, 40, 80] {
+        let d = graph.sequence_layout(w, None, false);
+        assert!(d.rows.iter().all(|r| r.width() <= w));
+        assert!(d.rows.last().unwrap().to_string().contains("done"));
+    }
 }

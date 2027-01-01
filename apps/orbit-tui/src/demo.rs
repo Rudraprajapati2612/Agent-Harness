@@ -466,6 +466,7 @@ pub fn fixture(a: &mut crate::app::App, name: &str) {
             &format!("flowchart TD\n{large}"),
             "flowchart TD\nA -->",
             "sequenceDiagram\nA->>B: Hello",
+            "classDiagram\nOrder --> User",
             "flowchart TD\nA[An intentionally long label for reviewing message delivery and backpressure] --> B",
         ] {
             raw.push_str(&format!("\n\n```mermaid\n{s}\n```"))

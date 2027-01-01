@@ -696,25 +696,25 @@ impl Conversation {
                         if let Some((g, d)) = &l.graph {
                             skip_code = true;
                             header.prefix = pair(
-                                line(
-                                    format!(
-                                        "  {arrow} Architecture · {} component{} · {} connection{}",
-                                        g.nodes.len(),
-                                        if g.nodes.len() == 1 { "" } else { "s" },
-                                        g.edges.len(),
-                                        if g.edges.len() == 1 { "" } else { "s" }
-                                    ),
-                                    BRAND,
-                                ),
+                                line(format!("  {arrow} {} · {}", g.title(), g.summary()), BRAND),
                                 line("Open · Copy", CYAN),
                                 w,
                             )
                             .bg(SURFACE);
                             rows.push(header);
                             if !closed {
-                                if d.rows[..d.graph_height].iter().any(|r| r.width() > w)
-                                    || d.graph_height > 160
-                                {
+                                let resized;
+                                let d = if g.is_sequence() {
+                                    if d.fits(w) {
+                                        d
+                                    } else {
+                                        resized = g.sequence_layout(w, None, false);
+                                        &resized
+                                    }
+                                } else {
+                                    d.inline(g, w)
+                                };
+                                if !g.is_sequence() && !d.fits(w) {
                                     rows.push(add(line(
                                         format!(
                                             "  Preview · {} of {} edges · /diagram for full layout",
@@ -725,7 +725,11 @@ impl Conversation {
                                     )));
                                     if g.edges.is_empty() {
                                         for n in &g.nodes {
-                                            rows.push(add(line(&n.label, CYAN)))
+                                            rows.extend(
+                                                wrap(&n.label, w)
+                                                    .into_iter()
+                                                    .map(|t| add(line(t, CYAN))),
+                                            )
                                         }
                                     }
                                     for row in g.relations(None).iter().take(12) {
@@ -762,6 +766,7 @@ impl Conversation {
                                 w,
                             );
                             rows.push(header);
+                            number = 0;
                             skip_code = closed;
                         }
                         j += 1;

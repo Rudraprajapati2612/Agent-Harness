@@ -70,7 +70,7 @@ impl Viewer {
                 let mut r = vec![line(
                     format!(
                         "{} · {}  {}  {}",
-                        n.label,
+                        n.label.replace('\n', " "),
                         if n.kind.is_empty() {
                             "component"
                         } else {
@@ -93,7 +93,15 @@ impl Viewer {
                 r.extend(g.relations(Some(i)));
                 r
             } else {
-                let d = g.layout(self.node, self.mode == 1);
+                let d = if g.is_sequence() && self.width > 0 {
+                    g.sequence_layout(
+                        self.width.max(30 + 5 * g.nodes.len()),
+                        self.node,
+                        self.mode == 1,
+                    )
+                } else {
+                    g.layout(self.node, self.mode == 1)
+                };
                 if let Some(i) = self.node {
                     let (x, y) = d.centers[i];
                     self.x = x.saturating_sub(self.width / 2);
@@ -465,7 +473,7 @@ impl Panel {
             Panel::Diagram(v) => {
                 if v.picking {
                     let mut r = vec![line(
-                        "Architecture · ↑↓ Choose · Enter Open · Esc Return",
+                        "Diagrams · ↑↓ Choose · Enter Open · Esc Return",
                         BRAND,
                     )];
                     for (k, &(i, j)) in v
@@ -479,11 +487,15 @@ impl Panel {
                             format!(
                                 "  {:02}  {}",
                                 k + 1,
-                                l.graph
-                                    .as_ref()
-                                    .map_or("Source · unsupported", |(g, _)| g.nodes[0]
-                                        .label
-                                        .as_str())
+                                l.graph.as_ref().map_or_else(
+                                    || "Source · unsupported".into(),
+                                    |(g, _)| format!(
+                                        "{} · {} · {}",
+                                        g.title(),
+                                        g.nodes[0].label.replace('\n', " "),
+                                        g.summary()
+                                    )
+                                )
                             ),
                             SECOND,
                         );
@@ -491,21 +503,33 @@ impl Panel {
                     }
                     return r;
                 }
+                let resized = v.width != w;
                 v.width = w;
                 v.height = h.saturating_sub(2);
+                if resized
+                    && v.graph.as_ref().is_some_and(Graph::is_sequence)
+                    && v.mode <= 1
+                    && !v.details
+                {
+                    v.rebuild();
+                }
                 v.x = v.x.min(v.max.saturating_sub(w));
                 v.y = v.y.min(v.rows.len().saturating_sub(v.height));
                 let name = v.graph.as_ref().map_or("Source fallback".to_owned(), |g| {
                     format!(
-                        "{} components · {} connections  {}",
-                        g.nodes.len(),
-                        g.edges.len(),
+                        "{}  {}",
+                        g.summary(),
                         v.node.map_or("", |i| g.nodes[i].label.as_str())
                     )
                 });
                 let mut r = vec![
                     line(
-                        format!("Architecture  {}/{} · {name}", v.index + 1, v.ids.len()),
+                        format!(
+                            "{}  {}/{} · {name}",
+                            v.graph.as_ref().map_or("Diagram", Graph::title),
+                            v.index + 1,
+                            v.ids.len()
+                        ),
                         BRAND,
                     ),
                     line(
