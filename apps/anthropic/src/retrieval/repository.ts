@@ -27,6 +27,7 @@ interface Document {
   path: string;
   text: string;
   symbols: string[];
+  version: string;
 }
 
 export interface Match {
@@ -37,14 +38,32 @@ export interface Match {
   clipped?: boolean;
 }
 
-// A bounded, read-only snapshot for a single task. ripgrep handles nested
+// Bounded snapshots share unchanged immutable documents across turns. ripgrep handles nested
 // ignore rules even in the benchmark copy, which has no .git directory.
 export class RepositoryIndex {
-  private readonly documents: Document[] = [];
+  private static workspaces = new Map<string, RepositoryIndex>();
+  reused = 0;
+  private refreshing?: Promise<void>;
+  refresh() {
+    return (this.refreshing ??= RepositoryIndex.create(this.root)
+      .then((next) => {
+        this.documents = next.documents;
+        this.limited = next.limited;
+        this.reused = next.reused;
+      })
+      .catch(() => {
+        this.documents = [];
+        this.limited = true;
+      })
+      .finally(() => {
+        this.refreshing = undefined;
+      }));
+  }
+  private documents: Document[] = [];
   private constructor(readonly root: string) {}
   limited = false;
 
-  static async create(root: string, indexFiles = true) {
+  static async create(root: string, indexFiles = true, rebuild = false) {
     const index = new RepositoryIndex(await realpath(root));
     if (!indexFiles) return index;
     if (!Bun.which("rg"))
@@ -73,6 +92,11 @@ export class RepositoryIndex {
       .filter(Boolean)
       .sort();
     if ((await scan.exited) > 1) index.limited = true;
+    const previous = new Map(
+      (rebuild ? [] : (this.workspaces.get(index.root)?.documents ?? [])).map(
+        (d) => [d.path, d],
+      ),
+    );
     let bytes = 0;
     for (const file of paths) {
       if (index.documents.length >= MAX_FILES || bytes >= MAX_BYTES) {
@@ -81,18 +105,38 @@ export class RepositoryIndex {
       }
       try {
         const full = await safePath(index.root, file);
-        const info = await stat(full);
+        const info = await stat(full, { bigint: true });
+        const version = [
+          info.dev,
+          info.ino,
+          info.size,
+          info.ctimeNs,
+          info.mtimeNs,
+          info.mode,
+        ].join("/");
+        const size = Number(info.size);
         if (!info.isFile()) continue;
         // Make documents discoverable without parsing every file at startup.
         if (isDocument(full)) {
-          index.documents.push({ path: file, text: "", symbols: [] });
+          index.documents.push({ path: file, text: "", symbols: [], version });
           continue;
         }
-        if (info.size > MAX_FILE_BYTES || bytes + info.size > MAX_BYTES) {
+        if (size > MAX_FILE_BYTES || bytes + size > MAX_BYTES) {
           index.limited = true;
           continue;
         }
+        const old = previous.get(file);
+        if (old?.version === version) {
+          index.documents.push(old);
+          bytes += size;
+          index.reused++;
+          continue;
+        }
         const buffer = await readFile(full);
+        if (buffer.length !== size) {
+          index.limited = true;
+          continue;
+        }
         if (buffer.includes(0)) continue;
         const text = buffer.toString("utf8");
         bytes += buffer.length;
@@ -103,11 +147,15 @@ export class RepositoryIndex {
           symbols.push(m[1]!);
           if (symbols.length === 6) break;
         }
-        index.documents.push({ path: file, text, symbols });
+        index.documents.push({ path: file, text, symbols, version });
       } catch {
         index.limited = true;
       }
     }
+    this.workspaces.delete(index.root);
+    this.workspaces.set(index.root, index);
+    if (this.workspaces.size > 3)
+      this.workspaces.delete(this.workspaces.keys().next().value!);
     return index;
   }
 
@@ -185,13 +233,23 @@ export class RepositoryIndex {
     query: string,
     scope?: string,
     compact = false,
+    options: { ignoreCase?: boolean; extension?: string; exact?: boolean } = {},
   ): Generator<Match> {
     if (!query) throw new Error("Empty query");
+    const literal = options.ignoreCase
+      ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+      : undefined;
     for (const doc of this.documents) {
+      if (options.extension && !doc.path.endsWith("." + options.extension))
+        continue;
       if (scope && doc.path !== scope && !doc.path.startsWith(scope + "/"))
         continue;
       if (kind === "files") {
-        if (doc.path.toLowerCase().includes(query.toLowerCase()))
+        if (
+          options.exact
+            ? doc.path === query
+            : doc.path.toLowerCase().includes(query.toLowerCase())
+        )
           yield { path: doc.path };
         continue;
       }
@@ -199,9 +257,20 @@ export class RepositoryIndex {
       let start = 0,
         line = 1;
       while (start < doc.text.length) {
-        const offset = doc.text.indexOf(query, start);
+        if (literal) literal.lastIndex = start;
+        const offset = literal
+          ? (literal.exec(doc.text)?.index ?? -1)
+          : doc.text.indexOf(query, start);
         if (offset < 0) break;
         for (let i = start; i < offset; i++) if (doc.text[i] === "\n") line++;
+        if (
+          options.exact &&
+          (/[\w$]/.test(doc.text.charAt(offset - 1)) ||
+            /[\w$]/.test(doc.text.charAt(offset + query.length)))
+        ) {
+          start = offset + query.length;
+          continue;
+        }
         if (compact) {
           const from = doc.text.lastIndexOf("\n", offset - 1) + 1;
           const newline = doc.text.indexOf("\n", offset);
