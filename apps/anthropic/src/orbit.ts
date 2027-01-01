@@ -1,5 +1,7 @@
-import { GATEWAY, contextConfig, requestOutput } from "./ContextManager/config";
-import { BudgetExceeded, estimateTokens } from "./ContextManager/budget";
+import { allocation } from "./agent/policy";
+import { diagramFormat, diagramHint } from "./orbit/diagram";
+import { GATEWAY, contextConfig } from "./ContextManager/config";
+import { estimateTokens } from "./ContextManager/budget";
 import { EvidenceStore } from "./memory/evidence";
 import { PageCache } from "./memory/pages";
 import type { AgentState } from "./agent/state";
@@ -7,7 +9,12 @@ import { createInterface } from "node:readline";
 import { realpath } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { runAgent, redact, continuationSuffix } from "./agent/agent";
+import {
+  checkCount,
+  runAgent,
+  redact,
+  continuationSuffix,
+} from "./agent/agent";
 import { ContextManager } from "./ContextManager/manager";
 import { orbitRegistry, intent, webConfig, diagnostics } from "./orbit/web";
 import { WebError, publicURL } from "./tools/web_search/http";
@@ -61,6 +68,12 @@ process.stdout.on("error", close);
 
 async function turn(id: number, text: string, signal: AbortSignal) {
   const emit = (e: Record<string, unknown>) => send({ ...e, id });
+  const ui = (event: Record<string, unknown>) => {
+    if (process.env.ORBIT_UI_EVENTS === "1") emit(event);
+  };
+  const seenOperations = new Set<string>();
+  const lifecycle = (label: string) => emit({ type: "phase", label });
+  lifecycle("Planning");
   const start = performance.now();
   const elapsed = () => (performance.now() - start) / 1000;
   const u = session.usage;
@@ -213,6 +226,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       authToken: process.env.AICREDITS_API_KEY,
       maxRetries: 0,
     });
+    const format = diagramFormat(text);
     function adapt(request: Anthropic.MessageCreateParamsNonStreaming) {
       if (external && !manager.state.stops.length)
         request.tool_choice = {
@@ -234,6 +248,12 @@ async function turn(id: number, text: string, signal: AbortSignal) {
                 text: writablePrompt(block.text),
               }));
       }
+      if (format && request.system) {
+        request.system =
+          typeof request.system === "string"
+            ? request.system + diagramHint(format)
+            : [...request.system, { type: "text", text: diagramHint(format) }];
+      }
       return request;
     }
     const config = contextConfig();
@@ -246,18 +266,23 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       budget: capacity,
       config,
       measure: (request) =>
-        estimateTokens({
-          ...adapt({ model, max_tokens: config.output, ...request }),
-          stream: true,
-        }),
+        manager.estimator.estimate(
+          estimateTokens({
+            ...adapt({ model, max_tokens: config.output, ...request }),
+            stream: true,
+          }),
+        ),
       evidence: external ? undefined : evidence,
       registry,
     });
     if (!external)
       for (const note of session.notes.slice(-5))
         manager.state.memory.add(note, []);
+    manager.lifecycle = lifecycle;
     state = manager.state;
     state.userTurn = id;
+    state.priorTokens = (u.input ?? 0) + (u.output ?? 0);
+    state.spent = u.cost ?? 0;
     if (!external) restoreDialogue(session, state);
     const costBefore = u.cost ?? 0;
     let lastMessage = crypto.randomUUID();
@@ -267,6 +292,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       task: text,
       interactive: {
         manager,
+        lifecycle,
         signal,
         async execute(call, run) {
           const args = (call.input ?? {}) as Record<string, unknown>;
@@ -333,6 +359,44 @@ async function turn(id: number, text: string, signal: AbortSignal) {
               detail =
                 "+" + patch.added + " -" + patch.removed + " · " + detail;
           }
+          // Only local relative paths and numeric read ranges are inspectable.
+          // Never forward command strings, queries, URLs, payloads or tool output.
+          if (process.env.ORBIT_UI_EVENTS === "1") {
+            const signature = new Bun.CryptoHasher("sha256")
+              .update(JSON.stringify([call.name, args]))
+              .digest("hex");
+            const duplicate = seenOperations.has(signature);
+            seenOperations.add(signature);
+            const path =
+              typeof args.path === "string" &&
+              /^(?:[\w-]+\/)*[\w-]+\.[a-zA-Z0-9]+$/.test(args.path) &&
+              !/(?:token|credential|secret|password|private|\.key$|\.pem$)/i.test(
+                args.path,
+              )
+                ? args.path.slice(0, 200)
+                : undefined;
+            ui({
+              type: "metric",
+              metric: {
+                kind: "tool",
+                request: u.requests,
+                name: op,
+                path,
+                duplicate,
+                ok: !r.isError,
+                ms: r.durationMs,
+                bytes: Buffer.byteLength(r.content),
+                offset:
+                  Number.isSafeInteger(args.offset) && Number(args.offset) >= 0
+                    ? args.offset
+                    : undefined,
+                limit:
+                  Number.isSafeInteger(args.limit) && Number(args.limit) >= 0
+                    ? args.limit
+                    : undefined,
+              },
+            });
+          }
           emit({
             type: "result",
             call: call.id,
@@ -343,7 +407,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           return r;
         },
       },
-      async send(request) {
+      async send(request, requestSignal) {
         signal.throwIfAborted();
         const outgoing = adapt({ ...request });
         const serialized = JSON.stringify(outgoing);
@@ -361,15 +425,46 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           throw Error("Unsafe assistant replay");
         const report = manager.state.budgets.at(-1);
         if (report) {
-          report.estimatedInput = estimateTokens({ ...prepared, stream: true });
-          if (report.estimatedInput > report.availableInput)
-            throw new BudgetExceeded(report, "redacted", prepared);
+          report.estimatedInput = manager.preflight(
+            { ...prepared, stream: true },
+            "redacted",
+          );
+
           prepared.max_tokens = Math.min(
             prepared.max_tokens,
-            requestOutput(config, report.estimatedInput, report.availableInput),
+            allocation(
+              manager.state,
+              report.estimatedInput,
+              report.availableInput,
+            ),
           );
         }
+        if (prepared.max_tokens < 1) throw Error("Session budget exhausted");
+        u.upcoming = report?.estimatedInput;
+        u.reserved = prepared.max_tokens;
+        emit({ type: "usage", usage: u });
         const continuing = manager.state.phase === "continuation";
+        const phase = continuing
+          ? "Continuing response " + manager.state.continuations
+          : manager.state.phase === "synthesis"
+            ? "Synthesizing response"
+            : "Investigating";
+        lifecycle(phase + " · waiting for provider");
+        if (report) {
+          const count = await checkCount(
+            client,
+            prepared,
+            requestSignal,
+            report.availableInput,
+            report.estimatedInput,
+          );
+          if (count !== undefined) {
+            manager.applyCount(count, prepared);
+            u.upcoming = count;
+            u.reserved = prepared.max_tokens;
+            emit({ type: "usage", usage: u });
+          }
+        }
         if (!continuing) lastMessage = crypto.randomUUID();
         const message = lastMessage;
         if (visible && !continuing) visible += "\n\n";
@@ -378,7 +473,37 @@ async function turn(id: number, text: string, signal: AbortSignal) {
         if (currentTrace) currentTrace.outputLimit = prepared.max_tokens;
         modelStarted = true;
         u.requests++;
+        if (process.env.ORBIT_UI_EVENTS === "1") {
+          const parts: Record<string, number> = {};
+          for (const item of currentTrace?.components ?? [])
+            parts[item.type] = (parts[item.type] ?? 0) + item.selectedTokens;
+          const reset = manager.state.lastReset;
+          const recovery =
+            reset?.request === manager.state.stops.length + 1
+              ? reset
+              : undefined;
+          ui({
+            type: "metric",
+            metric: {
+              kind: "context",
+              request: u.requests,
+              name: manager.state.phase,
+              estimated: report?.estimatedInput,
+              reserved: prepared.max_tokens,
+              margin: config.margin,
+              before: recovery?.before,
+              after: recovery?.after,
+              pruned: report?.pruned,
+              compacted: report?.compacted,
+              parts,
+              format,
+            },
+          });
+        }
+        let firstText: number | undefined;
         let buffer = "";
+        let joining = continuing;
+        const providerStart = performance.now();
         const keys = [
           process.env.AICREDITS_API_KEY,
           process.env.ANTHROPIC_API_KEY,
@@ -401,7 +526,9 @@ async function turn(id: number, text: string, signal: AbortSignal) {
             emit({ type: "delta", message, text });
           }
         };
-        const stream = client.messages.stream(prepared, { signal });
+        const stream = client.messages.stream(prepared, {
+          signal: requestSignal,
+        });
         // Suppress claims about a remote task until a real result is available.
         const evidenced =
           !external ||
@@ -410,9 +537,25 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           );
         stream.on("text", (delta) => {
           if (!evidenced) return;
+          firstText ??= performance.now() - providerStart;
+          if (!buffer && visible.length === startVisible) {
+            if (currentTrace)
+              currentTrace.ttftMs = performance.now() - providerStart;
+            lifecycle(phase + " · generating text");
+          }
           if (!visible) u.ttft = elapsed();
           buffer += delta;
-          if (!continuing) flush(false);
+          if (joining) {
+            // Buffer only while an echo is still possible.
+            if (
+              lastFragment.startsWith(buffer) ||
+              lastFragment.slice(-12000).includes(buffer)
+            )
+              return;
+            buffer = continuationSuffix(lastFragment, redact(buffer));
+            joining = false;
+          }
+          flush(false);
         });
         const response = await stream.finalMessage().catch((error) => {
           rejected =
@@ -420,10 +563,10 @@ async function turn(id: number, text: string, signal: AbortSignal) {
             (error.status === 401 || error.status === 403);
           throw error;
         });
-        if (continuing)
-          buffer = continuationSuffix(lastFragment, redact(buffer));
+        if (joining) buffer = continuationSuffix(lastFragment, redact(buffer));
         flush(true);
-        lastFragment = visible.slice(startVisible);
+        lastFragment =
+          (continuing ? lastFragment : "") + visible.slice(startVisible);
         const trace = manager.state.traces.at(-1);
         if (
           trace &&
@@ -440,6 +583,28 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           response.stop_reason,
         );
         emit({ type: "usage", usage: u });
+        const recorded = session.requestUsage.at(-1);
+        if (recorded && format) recorded.diagramFormat = format;
+        if (recorded)
+          ui({
+            type: "metric",
+            metric: {
+              kind: "model",
+              request: u.requests,
+              name: model,
+              message,
+              stop: response.stop_reason ?? "unknown",
+              ms: performance.now() - providerStart,
+              ttft: firstText,
+              input:
+                recorded.uncachedInput +
+                recorded.cacheRead +
+                recorded.cacheWrite,
+              output: recorded.output,
+              read: recorded.cacheRead,
+              write: recorded.cacheWrite,
+            },
+          });
         return response;
       },
     });
@@ -447,6 +612,7 @@ async function turn(id: number, text: string, signal: AbortSignal) {
       session.notes = manager.state.memory.notes
         .slice(-20)
         .map((n) => safeDialogue(n.text, manager.state));
+    ui({ type: "outcome", status: result.reason });
     if (result.reason === "max_tokens" || result.reason === "context_budget")
       incomplete = commitDialogue(
         session,
@@ -523,6 +689,8 @@ async function turn(id: number, text: string, signal: AbortSignal) {
           : "AI Credits request failed. Check connectivity, model access and orbit auth status.",
       };
   } finally {
+    u.upcoming = undefined;
+    u.reserved = undefined;
     u.seconds += elapsed();
     emit({ type: "usage", usage: u });
     emit({ type: "memory", notes: session.notes });

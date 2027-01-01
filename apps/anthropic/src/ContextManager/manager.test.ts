@@ -80,7 +80,10 @@ test("index skips ignored, sensitive, benchmark and binary files", async () => {
 test("recover content beyond a page, with UTF-16 offsets and no broken pairs", async () => {
   const context = manager.toolContext;
   const path = "large.lock";
-  const first = await runToolResult(context, "read_file", { path });
+  const first = await runToolResult(context, "read_file", {
+    path,
+    unit: "utf16",
+  });
   expect(first.metadata).toMatchObject({
     truncated: true,
     nextOffset: 11999,
@@ -90,17 +93,23 @@ test("recover content beyond a page, with UTF-16 offsets and no broken pairs", a
   const second = await runToolResult(context, "read_file", {
     path,
     offset: first.metadata.nextOffset,
+    unit: "utf16",
   });
   expect(first.content + second.content).toBe(large);
   expect(second.metadata.truncated).toBe(false);
-  const search = await runToolResult(context, "search_content", {
-    query: "needle42",
-    path,
-  });
+  const search = await runToolResult(
+    { ...context, config: { ...context.config, lines: false } },
+    "search_content",
+    {
+      query: "needle42",
+      path,
+    },
+  );
   const hit = JSON.parse(search.content)[0];
   expect(hit.line).toBe(2);
   const result = await runToolResult(context, "read_file", {
     path,
+    unit: "utf16",
     offset: hit.offset,
   });
   expect(result.content).toBe("needle42");

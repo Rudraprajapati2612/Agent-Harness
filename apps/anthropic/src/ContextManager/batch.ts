@@ -1,3 +1,4 @@
+import { numbered } from "../tools/filesystem/citations";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { ToolExecution } from "../tools/core/executor";
@@ -116,7 +117,7 @@ function delivery(
             start: lines?.start ?? file.range[0],
           }
         : {}),
-      content,
+      content: file && config.lines ? numbered(content, file.line) : content,
     });
     return { body, next };
   }
@@ -157,6 +158,7 @@ export function shareBatch(
     canReset,
     loop,
     duplicates,
+    intervals,
     recoveryRoom,
   }: {
     config: ContextConfig;
@@ -164,6 +166,7 @@ export function shareBatch(
     room: number;
     canReset: boolean;
     loop: boolean;
+    intervals?: (string | undefined)[];
     duplicates: (string | undefined)[];
     recoveryRoom: () => number;
   },
@@ -173,8 +176,8 @@ export function shareBatch(
   );
   let plans = originals.map((plan, i) => {
     const unchanged = duplicates[i];
-    if (!unchanged) return plan;
-    const body = JSON.stringify({ unchanged });
+    if (!unchanged && !intervals?.[i]) return plan;
+    const body = intervals?.[i] ?? JSON.stringify({ unchanged });
     return {
       cost: bytes(body),
       minimum: bytes(body),

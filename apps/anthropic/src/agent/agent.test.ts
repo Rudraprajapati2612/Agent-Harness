@@ -1,3 +1,4 @@
+import { contextConfig } from "../ContextManager/config";
 import { test, expect, afterAll } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -133,7 +134,12 @@ test("pending calls cannot be skipped, mismatched or recorded twice", async () =
 });
 
 test("pruning and compaction operate only on prepared complete exchanges", async () => {
-  const m = await ContextManager.initialize({ root, task, budget: false });
+  const m = await ContextManager.initialize({
+    config: contextConfig({ ORBIT_PROFILE: "legacy" }),
+    root,
+    task,
+    budget: false,
+  });
   for (let i = 0; i < 5; i++) {
     const c = call("c" + i, "read_file", {
       path: i === 0 ? "long.txt" : "main.ts",
@@ -267,6 +273,7 @@ test("turn limit, failed tools and model errors are captured without leaking sec
       runAgent({
         root,
         task: secret,
+        config: contextConfig({ ORBIT_CONTEXT_DIAGNOSTICS: "0" }),
         logDir,
         send: async () => {
           throw new Error(secret);

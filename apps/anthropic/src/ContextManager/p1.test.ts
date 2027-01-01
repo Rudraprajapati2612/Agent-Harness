@@ -1,9 +1,17 @@
+// Preserve the original opt-in matrix for historical fixtures.
+const contextConfig = (env: Record<string, string | undefined>) =>
+  defaults({ ORBIT_PROFILE: "legacy", ...env });
 import { test, expect, afterAll } from "bun:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contextConfig, GATEWAY, MODEL, requestOutput } from "./config";
+import {
+  contextConfig as defaults,
+  GATEWAY,
+  MODEL,
+  requestOutput,
+} from "./config";
 import { ContextManager } from "./manager";
 import { BudgetExceeded, estimateTokens } from "./budget";
 import { validatePairs } from "./assembler";

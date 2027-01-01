@@ -1,3 +1,7 @@
+import { reuseLines } from "../memory/evidence";
+import { formatResult } from "../tools/core/format";
+import { decide, testCoverage } from "../agent/policy";
+import { related } from "./assembler";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentState } from "../agent/state";
 import type { ToolExecution } from "../tools/core/executor";
@@ -23,13 +27,21 @@ export class History {
   private repeated = 0;
   private seen = new Set<string>();
   readonly open = new Map<string, Cursor>();
+  private hard = false;
+  private stalled = 0;
+  private sources = new Set<string>();
+  private observations = new Set<bigint>();
   private directive = "";
   constructor(
     private state: AgentState,
     readonly available: number,
     private measure: Measure,
+    private factor: () => number,
   ) {
     state.historyStart = 1;
+  }
+  get recovering() {
+    return this.checkpoint;
   }
   get watermark() {
     return Math.floor((this.available * this.state.config.watermark) / 100);
@@ -74,7 +86,7 @@ export class History {
     let novel = false;
     for (const r of reads) {
       const f = r.file!;
-      const key = JSON.stringify([f.path, f.range, f.hash]);
+      const key = JSON.stringify([f.path, f.version, f.range, f.hash]);
       if (!this.seen.has(key)) novel = true;
       this.seen.add(key);
     }
@@ -82,18 +94,79 @@ export class History {
     if (this.repeated === 2) s.rereadLoops++;
     this.directive = "";
     const progress = s.memory.progress.snapshot(s.evidence);
-    const ready =
-      progress.phase === "synthesizing" &&
-      progress.items.length > 0 &&
-      !ordered.some((r) => r.isError) &&
-      !progress.items.some(
-        (item) =>
-          item.stale || item.status === "pending" || item.status === "blocker",
+    const failed = ordered.some((r) => r.isError || s.evidence.invalidFile(r));
+    const testsReady = testCoverage(s.task, [
+      ...[...s.evidence.entries.values()]
+        .filter((e) => e.status === "active")
+        .map((e) => e.result),
+      ...ordered,
+    ]);
+    const missing =
+      !testsReady ||
+      progress.items.some(
+        (i) => i.stale || i.status === "pending" || i.status === "blocker",
       );
-    if (final || this.repeated >= 2 || ready) {
-      s.phase = "synthesis";
+    const ready =
+      progress.items.length > 0 &&
+      !progress.nextAction &&
+      ((progress.phase === "synthesizing" &&
+        progress.items.some((i) => i.evidence.length)) ||
+        progress.items.every(
+          (i) => i.status === "completed" && i.evidence.length,
+        ));
+    let changed = false;
+    for (const r of ordered) {
+      if (r.isError) continue;
+      const hash = Bun.hash.xxHash64(r.content);
+      if (!this.observations.has(hash)) changed = true;
+      this.observations.add(hash);
+      if (
+        r.file &&
+        !s.evidence.invalidFile(r) &&
+        related(s.task, r.file.path + " " + r.content.slice(0, 3000))
+      )
+        this.sources.add(r.file.path);
+    }
+    this.stalled = changed ? 0 : this.stalled + 1;
+    if (s.phase === "synthesis") {
+      s.gaps++;
+      s.transition("investigation", "tool requested to close an evidence gap");
+      this.hard = false;
+    }
+    if (s.evidence.stats.evidenceInvalidated > this.invalidations)
+      this.sources.clear();
+    const pressure =
+      (s.budgets.at(-1)?.estimatedInput ?? 0) >= this.watermark * 0.8 ||
+      s.config.sessionTokens -
+        s.tokens.totalInput -
+        s.priorTokens -
+        s.tokens.output <
+        2 * s.config.window;
+    const trigger = decide({
+      final,
+      missing,
+      failed,
+      complete: ready,
+      repeated: this.repeated,
+      stalled: this.stalled,
+      covered:
+        this.sources.size >= 3 &&
+        (s.task.length < 300 ||
+          this.stalled > 0 ||
+          pressure ||
+          progress.items.some((i) => i.evidence.length)) &&
+        s.stops.length >= 3 &&
+        !/^(?:please )?(edit|implement|modify|fix|create)\b/i.test(s.task),
+      pressure,
+      gaps: s.gaps,
+    });
+    if (trigger) {
+      s.transition("synthesis", trigger);
+      this.hard = final || ready;
       this.directive =
-        answer +
+        (this.hard
+          ? answer
+          : "Answer now. Only use tools for specific missing essential evidence.") +
         " Cover each requested deliverable, cite supporting evidence and synthesize the answer now. Skip process commentary.";
     } else if (
       this.repeated ||
@@ -109,6 +182,9 @@ export class History {
     )
       this.directive =
         "If further investigation is needed, include update_progress alongside the next calls. Record supported findings with source IDs and remaining requirements.";
+    if (!testsReady && !final && this.sources.size >= 2)
+      this.directive =
+        "Before concluding, check the relevant tests including unread pages. Trace both the caller and the final consumer. Search for specific missing evidence. Record pending requirements and supported findings with update_progress when available.";
     if (s.evidence.stats.evidenceInvalidated > this.invalidations) {
       this.invalidations = s.evidence.stats.evidenceInvalidated;
       this.directive =
@@ -122,8 +198,7 @@ export class History {
       content: "",
     }));
     if (this.directive) wrappers.push({ type: "text", text: this.directive });
-    const choice =
-      s.phase === "synthesis" ? { tool_choice: { type: "none" as const } } : {};
+    const choice = this.hard ? { tool_choice: { type: "none" as const } } : {};
     const empty = this.measure({
       ...prefix,
       ...choice,
@@ -135,7 +210,7 @@ export class History {
     });
     const canReset = s.resets < s.config.maxResets;
     const target = canReset ? this.watermark : this.available;
-    const room = 3 * (target - empty);
+    const room = Math.floor((3 * (target - empty - 32)) / this.factor());
     // Point new duplicates only at complete pages that survived in this
     // prefix. Never move a full result out of an earlier exchange.
     const duplicates = ordered.map((r) => {
@@ -146,6 +221,9 @@ export class History {
       );
       if (id && s.evidence.entries.get(id)?.status === "active") return id;
     });
+    const intervals = ordered.map((r, i) =>
+      duplicates[i] ? undefined : reuseLines(r, s.evidence),
+    );
     const batch = shareBatch(ordered, calls, {
       config: s.config,
       outputs: this.outputs,
@@ -153,6 +231,7 @@ export class History {
       canReset,
       loop: this.repeated === 2,
       duplicates,
+      intervals,
       recoveryRoom: () => {
         // A write later in this batch may have invalidated an earlier read.
         // In that case reset() skips the pair, so defer every result at origin.
@@ -167,7 +246,9 @@ export class History {
             { role: "user", content: wrappers.slice(0, ordered.length) },
           ],
         });
-        return 3 * (this.windowLimit(request) - emptyPair);
+        return Math.floor(
+          (3 * (this.windowLimit(request) - emptyPair - 32)) / this.factor(),
+        );
       },
     });
     this.checkpoint = batch.reset;
@@ -203,7 +284,19 @@ export class History {
     for (const [i, r] of ordered.entries()) {
       const e = s.evidence.entries.get(r.id)!;
       if (e.status === "invalid") continue;
-      if (duplicates[i] && !batch.reset) {
+      if (
+        (duplicates[i] || intervals[i]) &&
+        !batch.reset &&
+        !batch.continuations.has(r.id)
+      ) {
+        s.evidence.stats.estimatedDuplicateTokensAvoided += Math.max(
+          0,
+          Math.floor(
+            (Buffer.byteLength(r.content) -
+              Buffer.byteLength(batch.bodies[i]!)) /
+              3,
+          ),
+        );
         e.status = "duplicate";
         s.evidence.stats.duplicatePayloadsPrevented++;
       } else if (batch.continuations.has(r.id)) e.status = "masked";
@@ -215,11 +308,9 @@ export class History {
     return blocks;
   }
 
-  // Only the new pair may be decorated. Never move a cache marker or navigation
-  // block in an earlier request. Anthropic allows up to four breakpoints.
+  // Append the unsent pair before the manager places wire cache markers.
   append(request: RequestContext) {
-    if (this.state.phase === "synthesis")
-      request.tool_choice = { type: "none" };
+    if (this.hard) request.tool_choice = { type: "none" };
     if (this.checkpoint) {
       this.reset(request);
       this.checkpoint = false;
@@ -230,23 +321,13 @@ export class History {
     const blocks = pair[1]!.content;
     if (!Array.isArray(blocks)) throw Error("Expected result blocks");
     const hint = blocks.at(-1)?.type === "text" ? blocks.pop() : undefined;
-    const last = blocks.at(-1)!;
+
     request.messages = [...structuredClone(prefix.messages), ...pair];
     const target =
       this.state.resets < this.state.config.maxResets
         ? this.watermark
         : this.available;
     if (this.directive) blocks.push({ type: "text", text: this.directive });
-    // System and task consume two of four slots. Pin only the first
-    // two exchanges in this history, before any optional navigation hint.
-    if (
-      Array.isArray(request.system) &&
-      prefix.messages.length <= 3 &&
-      last.type === "tool_result"
-    ) {
-      last.cache_control = { type: "ephemeral" };
-      if (this.measure(request) > target) delete last.cache_control;
-    }
     if (hint?.type === "text" && !this.directive) {
       const repeated = prefix.messages.some(
         (m) =>
@@ -280,7 +361,7 @@ export class History {
     const base = this.measure(request);
     const reserve = Math.min(4000, Math.floor(this.available * 0.1));
     return Math.min(
-      base + Math.floor(this.available * 0.22),
+      base + Math.floor(this.available * 0.45),
       this.watermark - reserve,
     );
   }
@@ -294,51 +375,79 @@ export class History {
     // Raw pairs contain the delivered bodies without navigation or old cache
     // markers. Never cross a previous checkpoint or split a signed response.
     const retained = new Set<string>();
-    let start = s.messages.length;
+    const before = this.measure(this.prefix!);
     const floor = s.historyStart ?? 1;
-    const limit = this.windowLimit(request);
-    for (let i = start - 2; i >= floor; i -= 2) {
-      const content = s.messages[i + 1]!.content;
-      if (!Array.isArray(content)) break;
+    let start = s.messages.length;
+    let limit = this.windowLimit(request);
+    const newest = start - 2;
+    const selected: number[] = [];
+    // Admit fresh evidence first. Older exchanges compete only for the
+    // historical allowance. Never strand a pointer across a checkpoint.
+    for (let i = newest; i >= floor; i -= 2) {
+      const pair = structuredClone(s.messages.slice(i, i + 2));
+      const content = pair[1]!.content;
+      if (!Array.isArray(content)) continue;
       const results = content.flatMap((b) =>
-        b.type === "tool_result" ? [b.tool_use_id] : [],
+        b.type === "tool_result" ? [b] : [],
       );
-      if (
-        results.some((id) => {
-          const entry = s.evidence.entries.get(id);
-          return (
-            !entry || entry.status === "invalid" || entry.status === "duplicate"
-          );
-        })
-      )
-        break;
-      if (
-        this.measure({
-          ...request,
-          messages: [initial, ...s.messages.slice(i)],
-        }) > limit
-      )
-        break;
+      let invalid = false;
+      for (const block of results) {
+        const e = s.evidence.entries.get(block.tool_use_id);
+        if (!e || e.status === "invalid") {
+          invalid = true;
+          break;
+        }
+        if (
+          e.status === "duplicate" ||
+          (typeof block.content === "string" &&
+            block.content.startsWith('{"unchanged":'))
+        )
+          block.content = formatResult(e.result, s.config);
+      }
+      if (i === newest && invalid)
+        limit = this.measure(request) + Math.floor(this.available * 0.22);
+      if (invalid) continue;
+      const messages = [initial, ...pair, ...request.messages.slice(1)];
+      const size = this.measure({ ...request, messages });
+      if (size > limit) {
+        if (i === newest) break;
+        continue;
+      }
+      if (i === newest)
+        limit = Math.min(
+          this.watermark - 512,
+          size + Math.floor(this.available * 0.22),
+        );
       start = i;
-      for (const id of results) retained.add(id);
+      selected.push(i);
+      request.messages = messages;
+      for (const b of results) retained.add(b.tool_use_id);
     }
-    // Compare the same raw exchange bodies on both sides. Exclude checkpoint,
-    // hints and schemas so these estimates describe history alone.
-    const historySize = (from: number, to: number) =>
-      Math.ceil(
-        (Buffer.byteLength(JSON.stringify(s.messages.slice(from, to))) - 2) / 3,
-      );
+    const size = (v: unknown) =>
+      Math.ceil(Buffer.byteLength(JSON.stringify(v)) / 3);
+    const retainedTokens = size(request.messages.slice(1)) - 1;
     s.lastReset = {
       request: s.stops.length + 1,
       reason: this.repeated === 2 ? "repeated_reads" : "watermark",
-      pairs: (s.messages.length - start) / 2,
-      retainedTokens: historySize(start, s.messages.length),
-      removedTokens: historySize(s.historyStart ?? 1, start),
+      pairs: selected.length,
+      retainedTokens,
+      removedTokens: Math.max(
+        0,
+        size(s.messages.slice(floor)) - 1 - retainedTokens,
+      ),
+      before,
+      after: 0,
+      retained: retained.size,
+      removed: s.evidence.entries.size - retained.size,
+      deferred: this.open.size,
+      attempt: s.resets,
     };
     s.historyStart = start;
-    request.messages.push(...structuredClone(s.messages.slice(start)));
     const base = this.measure(request);
-    let room = Math.min(12000, Math.max(0, (this.watermark - base) * 3));
+    let room = Math.min(
+      12000,
+      Math.max(0, ((this.watermark - base) * 3) / this.factor()),
+    );
     const seen = new Set<string>();
     const add = (label: string, value: unknown) => {
       const row = "\n" + label + " " + JSON.stringify(value);
@@ -424,5 +533,6 @@ export class History {
         ]);
       }
     }
+    s.lastReset.after = this.measure(request);
   }
 }

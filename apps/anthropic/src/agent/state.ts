@@ -15,10 +15,27 @@ export class AgentState {
   // First raw exchange represented in the current append-only transcript.
   historyStart?: number;
   phase: "investigation" | "synthesis" | "continuation" = "investigation";
+  priorTokens = 0;
+  spent = 0;
+  previousOutput = 0;
+  continuations = 0;
+  gaps = 0;
+  phaseReason = "initial investigation";
+  transition(phase: AgentState["phase"], reason: string) {
+    this.phase = phase;
+    this.phaseReason = reason;
+  }
   resets = 0;
   lastReset?: {
     request: number;
     reason: "repeated_reads" | "watermark";
+    latencyMs?: number;
+    before: number;
+    after: number;
+    retained: number;
+    removed: number;
+    deferred: number;
+    attempt: number;
     pairs: number;
     retainedTokens: number;
     removedTokens: number;
@@ -96,6 +113,7 @@ export class AgentState {
     totals.cacheRead += read;
     totals.cacheWrite += write;
     totals.totalInput += input + read + write;
+    this.previousOutput = u?.output_tokens ?? 0;
     totals.output += u?.output_tokens ?? 0;
     totals.peakInput = Math.max(totals.peakInput, input + read + write);
     if (

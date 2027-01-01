@@ -24,7 +24,7 @@ interface Dialogue {
   }[];
 }
 interface RequestUsage {
-  diagramFormat?: "mermaid-v1";
+  diagramFormat?: "mermaid-v1" | "mermaid-v2" | "sequence-v1";
   request: number;
   iteration: number;
   capacity: number;

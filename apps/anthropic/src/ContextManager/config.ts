@@ -6,6 +6,10 @@ type Env = Record<string, string | undefined>;
 
 // The catalog may use another identifier. Never infer limits across aliases.
 export function contextConfig(env: Env = process.env) {
+  const enabled = (key: string) =>
+    env["ORBIT_" + key] === undefined
+      ? env.ORBIT_PROFILE !== "legacy"
+      : env["ORBIT_" + key] === "1";
   const flag = (key: string) => env["ORBIT_" + key] === "1";
   function number(key: string, fallback: number) {
     const n = Number(env[key] ?? fallback);
@@ -60,6 +64,52 @@ export function contextConfig(env: Env = process.env) {
     throw new RangeError("No input budget after output and safety reserves");
   return {
     mode,
+    sources: Object.fromEntries(
+      [
+        "AGENT_BUDGET",
+        "AGENT_CACHE",
+        ...[
+          "PROFILE",
+          "BUDGET_MODE",
+          "VERIFIED_WINDOW",
+          "VERIFIED_OUTPUT",
+          "VERIFIED_ROUTE",
+          "EXPANDED_OUTPUT",
+          "EXPANDED_CONTEXT",
+          "OUTPUT_TOKENS",
+          "OUTPUT_CONTINUATION",
+          "CONTEXT_WATERMARK_PERCENT",
+          "CONTEXT_DIAGNOSTICS",
+          "LINE_READS",
+          "FILTER_TOOLS",
+          "RELEVANCE",
+          "DYNAMIC_CONTEXT",
+          "SESSION_CENTS",
+          "SESSION_TOKENS",
+          "CONTINUATIONS",
+          "SAFETY_MARGIN",
+          "MAX_CONTEXT_RESETS",
+          "PROVIDER_TIMEOUT_MS",
+          "SHELL_TIMEOUT_MS",
+          "TOOL_TIMEOUT_MS",
+          "CONCURRENCY",
+          "PAGE_TOKENS",
+          "RANGE_TOKENS",
+          "COST_WEIGHT",
+          "MATCH_WEIGHT",
+        ].map((key) => "ORBIT_" + key),
+      ].map((key) => [key, env[key] === undefined ? "default" : "environment"]),
+    ),
+    profile: env.ORBIT_PROFILE === "legacy" ? "legacy" : "production",
+    continuations: Math.min(3, number("ORBIT_CONTINUATIONS", 1)),
+    sessionTokens: number("ORBIT_SESSION_TOKENS", Number.MAX_SAFE_INTEGER),
+    sessionUSD: env.ORBIT_SESSION_CENTS
+      ? number("ORBIT_SESSION_CENTS", 1) / 100
+      : undefined,
+    concurrency: Math.min(8, number("ORBIT_CONCURRENCY", 4)),
+    toolTimeout: number("ORBIT_TOOL_TIMEOUT_MS", 30000),
+    shellTimeout: number("ORBIT_SHELL_TIMEOUT_MS", 600000),
+    timeout: number("ORBIT_PROVIDER_TIMEOUT_MS", 180000),
     continueOutput: env.ORBIT_OUTPUT_CONTINUATION !== "0",
     reserve,
     expandedContext: expanded,
@@ -72,11 +122,11 @@ export function contextConfig(env: Env = process.env) {
     maxWindow,
     maxOutput,
     input: window - reserve - margin,
-    dynamic: flag("DYNAMIC_CONTEXT"),
-    relevance: flag("RELEVANCE"),
-    filter: flag("FILTER_TOOLS"),
-    lines: flag("LINE_READS"),
-    diagnostics: flag("CONTEXT_DIAGNOSTICS"),
+    dynamic: enabled("DYNAMIC_CONTEXT"),
+    relevance: enabled("RELEVANCE"),
+    filter: enabled("FILTER_TOOLS"),
+    lines: enabled("LINE_READS"),
+    diagnostics: enabled("CONTEXT_DIAGNOSTICS"),
     page: number("ORBIT_PAGE_TOKENS", 2000),
     range: number("ORBIT_RANGE_TOKENS", 4000),
     costWeight: number("ORBIT_COST_WEIGHT", 3),

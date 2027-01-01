@@ -89,7 +89,10 @@ export function fitContext(
       b.content = '{"stale":true,"reread":true}';
       continue;
     }
-    if (e.key && b.content.startsWith('{"unchanged":')) {
+    if (
+      e.key &&
+      (e.status === "duplicate" || b.content.startsWith('{"unchanged":'))
+    ) {
       b.content = formatResult(e.result, state.config);
     }
     if (

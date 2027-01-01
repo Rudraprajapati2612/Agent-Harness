@@ -1,9 +1,20 @@
 import { expect, test } from "bun:test";
-import { diagramFormat } from "./diagram";
+import { diagramFormat, diagramHint } from "./diagram";
 test("conditional versioned diagram guidance", () => {
   expect(diagramFormat("draw an architecture diagram", true)).toBe(
-    "mermaid-v1",
+    "mermaid-v2",
   );
+  expect(
+    diagramFormat(
+      "generate a backend architecture idagram explaining how services communicat",
+      true,
+    ),
+  ).toBe("mermaid-v2");
+  const seq = diagramFormat("Explain it with a sequence diagram.", true);
+  expect(seq).toBe("sequence-v1");
+  expect(diagramHint(seq!)).toContain("sequenceDiagram");
+  expect(diagramHint(seq!)).not.toContain("flowchart");
+  expect(diagramFormat("sequence diagram", false)).toBeUndefined();
   expect(diagramFormat("system design", false)).toBeUndefined();
   expect(diagramFormat("review this repository", true)).toBeUndefined();
 });
@@ -63,7 +74,7 @@ test("offline UI metrics contain accounting without replaying tool bodies", asyn
       "context",
       "model",
     ]);
-    expect(metrics[0].format).toBe("mermaid-v1");
+    expect(metrics[0].format).toBe("mermaid-v2");
     expect(metrics[1]).toMatchObject({
       input: 26,
       read: 4,

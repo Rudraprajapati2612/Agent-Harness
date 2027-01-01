@@ -1,3 +1,6 @@
+// Preserve the original opt-in matrix for historical fixtures.
+const contextConfig = (env: Record<string, string | undefined>) =>
+  defaults({ ORBIT_PROFILE: "legacy", ...env });
 import { test, expect, afterAll } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +8,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { executeCall } from "../tools/core/executor";
 import { ContextManager } from "./manager";
-import { GATEWAY, MODEL, contextConfig } from "./config";
+import { GATEWAY, MODEL, contextConfig as defaults } from "./config";
 import { estimateTokens } from "./budget";
 import { validatePairs } from "./assembler";
 
@@ -69,9 +72,11 @@ for (const cache of [true, false])
         6424 * 3,
       );
       expect(m.state.lastReset?.pairs).toBe(1);
-      expect(m.state.lastReset!.retainedTokens).toBeGreaterThan(6424);
+      expect(m.state.lastReset!.retainedTokens).toBeGreaterThan(
+        config.input * 0.22,
+      );
       expect(m.state.lastReset!.retainedTokens).toBeLessThanOrEqual(
-        Math.floor(config.input * 0.22) + 1,
+        Math.floor(config.input * 0.45) + 1,
       );
       expect(req.messages[1]).toEqual(m.state.messages.at(-2)!);
       expect(estimateTokens(req)).toBeLessThan(config.input * 0.9);

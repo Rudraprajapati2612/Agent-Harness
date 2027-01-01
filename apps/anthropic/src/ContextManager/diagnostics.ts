@@ -1,3 +1,5 @@
+import { GATEWAY, MODEL } from "./config";
+import { rates, cost } from "../agent/policy";
 import type { AgentState, ResponseRecord } from "../agent/state";
 import { protectedGroup, type Selection } from "./assembler";
 import type { BudgetReport, RequestContext } from "./budget";
@@ -42,6 +44,35 @@ interface Item {
   };
 }
 export interface Trace {
+  providerCount?: number;
+  resetCount?: number;
+  compacted?: number;
+  pruned?: number;
+  reuse?: AgentState["evidence"]["stats"];
+  raw?: number;
+  calibration?: ReturnType<import("./estimator").Estimator["snapshot"]>;
+  config?: AgentState["config"];
+  model: string;
+  provider: string;
+  session: string;
+  stage?: string;
+  reason?: string;
+  policy?: string;
+  continuations?: number;
+  assemblyMs?: number;
+  providerMs?: number;
+  toolMs?: number;
+  taskMs?: number;
+  ttftMs?: number;
+  error?: string;
+  uncached?: number;
+  hitRatio?: number;
+  estimatedUSD?: number;
+  cacheReadUSD?: number;
+  cacheWriteUSD?: number;
+  savingsUSD?: number;
+  breakpoints?: string[];
+  cacheEvent?: string;
   phase: AgentState["phase"];
   outputLimit?: number;
   thinkingTokens?: number;
@@ -309,7 +340,33 @@ export function traceRequest(
   );
   state.previousPayload = fingerprints;
   state.traces[iteration - 1] = {
+    resetCount: state.resets,
+    compacted: report.compacted,
+    pruned: report.pruned,
+    reuse: { ...state.evidence.stats },
+    config: iteration === 1 ? state.config : undefined,
+    session: state.sessionId,
+    provider: GATEWAY,
+    model: MODEL,
     requestId: crypto.randomUUID(),
+    breakpoints: request.messages
+      .flatMap((m, i) =>
+        Array.isArray(m.content)
+          ? m.content.flatMap((b, j) =>
+              "cache_control" in b && b.cache_control ? [i + "." + j] : [],
+            )
+          : [],
+      )
+      .concat(Array.isArray(request.system) ? ["system"] : []),
+    cacheEvent: !Array.isArray(request.system)
+      ? "off"
+      : state.lastReset?.request === iteration
+        ? "checkpoint"
+        : iteration === 1
+          ? "new prefix"
+          : state.phase === "continuation"
+            ? "resume"
+            : "rolling",
     phase: state.phase,
     iteration,
     recovery:
@@ -338,6 +395,27 @@ export function completeTrace(state: AgentState, response: ResponseRecord) {
     trace.cacheWrite = u.cache_creation_input_tokens ?? undefined;
     trace.actualInput =
       u.input_tokens + (trace.cacheWrite ?? 0) + (trace.cacheRead ?? 0);
+    if (trace.cacheEvent === "rolling" && trace.cacheRead === 0)
+      trace.cacheEvent = "rolling miss (cause unknown)";
+    trace.uncached = u.input_tokens;
+    trace.hitRatio = trace.actualInput
+      ? (trace.cacheRead ?? 0) / trace.actualInput
+      : undefined;
+    const p = rates();
+    if (p && u.output_tokens !== undefined) {
+      trace.estimatedUSD = cost(
+        u.input_tokens,
+        u.output_tokens,
+        trace.cacheRead ?? 0,
+        trace.cacheWrite ?? 0,
+      );
+      trace.cacheReadUSD = ((trace.cacheRead ?? 0) * p[2]!) / 1e6;
+      trace.cacheWriteUSD = ((trace.cacheWrite ?? 0) * p[3]!) / 1e6;
+      trace.savingsUSD =
+        (((trace.cacheRead ?? 0) + (trace.cacheWrite ?? 0)) * p[0]!) / 1e6 -
+        trace.cacheReadUSD -
+        trace.cacheWriteUSD;
+    }
     trace.estimationError = trace.selected - trace.actualInput;
   }
   trace.actualOutput = u?.output_tokens;

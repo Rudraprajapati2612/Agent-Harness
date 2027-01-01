@@ -1,3 +1,4 @@
+import { numbered } from "../tools/filesystem/citations";
 import { z } from "zod";
 import type { AgentState } from "../agent/state";
 import type { Evidence } from "../memory/evidence";
@@ -90,7 +91,14 @@ export function recoveryTools(
           utf16Range: r.file?.range,
           lines: r.metadata.lines,
           offset,
-          content: text.slice(offset, end),
+          content:
+            r.file && state.config.lines
+              ? numbered(
+                  text.slice(offset, end),
+                  r.file.line +
+                    (text.slice(0, offset).match(/\n/g)?.length ?? 0),
+                )
+              : text.slice(offset, end),
         }),
         metadata: {
           retrievable: true,
