@@ -69,7 +69,8 @@ async function versionOf(full: string) {
 type Cached = ToolResult & { file: FilePage };
 export class PageCache {
   private pages: Cached[] = [];
-  private pending = Promise.resolve();
+  private pending = new Map<string, Promise<void>>();
+  private texts = new Map<string, { version: string; text: string }>();
   private generation = 0;
   constructor(
     readonly root: string,
@@ -90,6 +91,8 @@ export class PageCache {
 
   invalidate(path?: string) {
     this.generation++;
+    if (path) this.texts.delete(path);
+    else this.texts.clear();
     const old = this.pages.length;
     this.pages = this.pages.filter(
       (p) => path !== undefined && p.file.path !== path,
@@ -104,7 +107,8 @@ export class PageCache {
     onInvalid: (path?: string) => void,
     stats: { filesystemCacheHits: number; overlaps: number },
   ) {
-    const work = this.pending.then(async () => {
+    const key = request.lines ? resolve(root, request.path) : "legacy";
+    const work = (this.pending.get(key) ?? Promise.resolve()).then(async () => {
       const base = await realpath(root);
       if (base !== this.root) throw Error("Repository root mismatch");
       let path = relative(base, resolve(base, request.path));
@@ -149,7 +153,13 @@ export class PageCache {
               );
             });
 
-        const text = cached ? cached.content : await readText(base, full);
+        const prior = this.texts.get(path);
+        const reuse = !fresh && !cached && prior?.version === version;
+        const text = cached
+          ? cached.content
+          : reuse
+            ? prior.text
+            : await readText(base, full);
         const start = cached?.file.range[0] ?? 0;
         const { result, charStart } = request.lines
           ? linePage(text, request, cached)
@@ -164,7 +174,17 @@ export class PageCache {
           generation !== this.generation
         )
           throw Error("File changed during read");
-        if (cached) stats.filesystemCacheHits++;
+        if (
+          !cached &&
+          request.lines &&
+          this.limit &&
+          text.length <= 256 * 1024
+        ) {
+          this.texts.set(path, { version, text });
+          if (this.texts.size > Math.min(8, this.limit))
+            this.texts.delete(this.texts.keys().next().value!);
+        }
+        if (cached || reuse) stats.filesystemCacheHits++;
         else if (
           candidates.some(
             (p) =>
@@ -236,10 +256,14 @@ export class PageCache {
         throw error;
       }
     });
-    this.pending = work.then(
+    const pending = work.then(
       () => {},
       () => {},
     );
+    this.pending.set(key, pending);
+    void pending.then(() => {
+      if (this.pending.get(key) === pending) this.pending.delete(key);
+    });
     return work;
   }
 }

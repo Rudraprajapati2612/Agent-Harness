@@ -276,3 +276,58 @@ export class EvidenceStore {
     };
   }
 }
+
+// Reference only complete, visible source lines. Compare the actual text too
+// so a stale version stamp cannot make two different excerpts equivalent.
+export function reuseLines(r: ToolExecution, store: EvidenceStore) {
+  const lines = r.metadata.lines,
+    f = r.file;
+  if (!lines || !f || f.fresh || !r.content) return;
+  const raw = r.content.split("\n");
+  const covered = new Map<number, string>();
+  for (const e of store.entries.values()) {
+    const p = e.result.file,
+      l = e.result.metadata.lines;
+    if (
+      e.status !== "active" ||
+      !p ||
+      !l ||
+      p.path !== f.path ||
+      p.version !== f.version ||
+      l.end < lines.start ||
+      l.start > lines.end
+    )
+      continue;
+    const prior = e.result.content.split("\n");
+    for (
+      let i = Math.max(lines.start, l.start);
+      i <= Math.min(lines.end, l.end);
+      i++
+    ) {
+      if (raw[i - lines.start] === prior[i - l.start])
+        covered.set(i, e.result.id);
+    }
+  }
+  if (!covered.size) return;
+  const output = [
+    JSON.stringify({
+      source: f.path,
+      lines: [lines.start, lines.end],
+      nextOffset: r.metadata.nextOffset,
+    }),
+  ];
+  for (let i = lines.start; i <= lines.end; i++) {
+    const id = covered.get(i);
+    if (!id) {
+      output.push(i + ": " + raw[i - lines.start]);
+      continue;
+    }
+    const first = i;
+    while (covered.get(i + 1) === id) i++;
+    output.push(
+      first + "-" + i + " unchanged; read_evidence id=" + JSON.stringify(id),
+    );
+  }
+  const body = output.join("\n");
+  if (body.length < r.content.length) return body;
+}

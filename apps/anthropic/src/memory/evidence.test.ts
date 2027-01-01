@@ -1,3 +1,4 @@
+import { contextConfig } from "../ContextManager/config";
 import { EvidenceStore } from "./evidence";
 import { test, expect, afterAll } from "bun:test";
 import {
@@ -30,7 +31,13 @@ afterAll(() => rm(root, { recursive: true, force: true }));
 const create = (
   evidenceBudget = 512,
   evidence = new EvidenceStore(new PageCache(root), evidenceBudget),
-) => ContextManager.initialize({ root, task: "check a.ts", evidence });
+) =>
+  ContextManager.initialize({
+    config: contextConfig({ ORBIT_PROFILE: "legacy" }),
+    root,
+    task: "check a.ts",
+    evidence,
+  });
 type Input = {
   path?: string;
   offset?: number;
